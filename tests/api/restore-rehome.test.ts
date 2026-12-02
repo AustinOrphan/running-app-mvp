@@ -400,6 +400,33 @@ describe('restoring an archived plan', () => {
     await expectNightlyStable(who.id)
   })
 
+  test('keeps a hand link as an owner link on a compatible session of another kind', async () => {
+    const { who, first, second } = await runnerWithTwoPlans()
+    const onSecond = await runSessionOn(second.id, day0)
+    const run = await addRun(who.id, day0)
+    await ctx.prisma.planSession.update({
+      where: { id: onSecond.id },
+      data: { activityId: run.id, linkSource: 'owner' },
+    })
+    // The first plan's day holds a run session of another kind, which takes the run all the same.
+    const other = onSecond.kind === 'long' ? 'easy' : 'long'
+    await ctx.prisma.planSession.updateMany({
+      where: { planId: first.id, date: day0, kind: { not: 'strength' } },
+      data: { kind: other },
+    })
+
+    vi.setSystemTime(new Date(2026, 9, 23, 12))
+    for (const restored of [first, second, first, second]) {
+      expect((await restore(who, restored.id)).status).toBe(200)
+      const held = await ctx.prisma.planSession.findFirstOrThrow({
+        where: { activityId: run.id },
+      })
+      expect(held).toMatchObject({ planId: restored.id, date: day0, linkSource: 'owner' })
+      expect(held.execution).not.toBeNull()
+      await expectNightlyStable(who.id)
+    }
+  })
+
   test('answers 409 to a second restore of the plan that is being restored', async () => {
     const { who, first, second } = await runnerWithTwoPlans()
     const run = await addRun(who.id, day0)

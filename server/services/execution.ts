@@ -9,6 +9,7 @@ import { estimateState } from '../../shared/engine/athlete.ts'
 import { shouldTrimQuality, trimQuality } from '../../shared/engine/adapt.ts'
 import {
   assessExecution,
+  compatible,
   fitHrModel,
   hasSubjectivePart,
   matchSessions,
@@ -19,6 +20,7 @@ import type {
   AthleteState,
   EngineInput,
   ExecutionFindings,
+  SessionKind,
   ZoneSet,
 } from '../../shared/engine/types.ts'
 import { buildZones } from '../../shared/engine/zones.ts'
@@ -501,8 +503,9 @@ export async function assessSessionsQuietly(
  * mid-week has no session before that day). Every activity in it that is linked to a session of
  * another archived plan (the plan just archived or an older one) is unlinked (`unlink`: the
  * refusals and every other field stay). A link the runner made by hand is carried as an owner link
- * onto the restored plan's free session of the same date and kind, and that session is assessed
- * itself, since it may be more than a day from the run. The moved runs and every run in the span
+ * onto the restored plan's free session of the same date and kind, else of the same date whose
+ * kind takes the activity (`compatible`), and that session is assessed itself, since it may be
+ * more than a day from the run; with no such session the link becomes the matcher's. The moved runs and every run in the span
  * that no session holds go through `matchAndAssess` on the restored plan, which respects the
  * refusals; one it has no session for stays free, so a session moved onto its day later, or a
  * restore of the plan that placed it before, claims it. A run outside the span stays where it is.
@@ -558,11 +561,16 @@ export async function rehomeRuns(
         await unlink(tx, userId, row)
         ids.push(row.activityId)
         if (row.linkSource !== 'owner') continue
-        const paired = await tx.planSession.findFirst({
-          where: { planId: args.to.planId, date: row.date, kind: row.kind, activityId: null },
+        // The same kind first, else any free session of the day whose kind takes the activity (the
+        // rule of the explicit link). With none the link becomes the matcher's.
+        const free = await tx.planSession.findMany({
+          where: { planId: args.to.planId, date: row.date, activityId: null },
           orderBy: { order: 'asc' },
         })
-        if (paired === null) continue
+        const paired =
+          free.find((s) => s.kind === row.kind) ??
+          free.find((s) => compatible(s.kind as SessionKind, activity))
+        if (paired === undefined) continue
         await tx.planSession.update({
           where: { id: paired.id, plan: { userId } },
           data: { activityId: row.activityId, linkSource: 'owner' },
