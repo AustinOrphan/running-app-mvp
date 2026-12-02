@@ -9,6 +9,11 @@ import { relativeDates, resetData, signedInApi, toast, type Api } from './helper
 // one year of running, a summer block of about 280 minutes a week that ended eight weeks ago, then
 // sparse weeks. Steady starts from 3 x 20 minutes; Standard lifts the start to 3 x 30 from the block.
 
+/** The running minutes the plan's weeks add up to: a higher position lifts the weeks it draws. */
+function totalMin(plan: PlanWithSessions): number {
+  return plan.weeks.reduce((sum, week) => sum + week.targetRunMin, 0)
+}
+
 /** One synthetic runner, placed against this week's Monday. */
 async function seedRunner(api: Api, thisMonday: string) {
   // 41 years old this year, under the age rule of upper whatever year the clock reads
@@ -81,26 +86,31 @@ test('choose Standard on the form, see it on the Plan page, and keep it through 
     ageCapped: false,
   })
 
-  // Regenerate at Standard: the sheet starts from the position the plan was set to.
-  await page.getByRole('button', { name: 'Regenerate plan' }).click()
-  const sheet = page.getByRole('dialog', { name: 'Regenerate plan' })
+  // Rebuild from today at Standard: the sheet starts from the position the plan was set to, and the
+  // preview comes before anything is written.
+  await page.getByRole('button', { name: 'Rebuild from today' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Rebuild from today' })
   await expect(sheet.getByRole('radio', { name: 'Steady' })).toBeChecked()
   await sheet.getByRole('radio', { name: 'Standard' }).click()
-  await sheet.getByRole('button', { name: 'Generate plan' }).click()
+  await sheet.getByRole('button', { name: 'Preview' }).click()
+  await sheet.getByRole('button', { name: 'Apply to my plan' }).click()
+  await expect(sheet.getByRole('heading', { name: 'Plan rebuilt from today' })).toBeVisible()
+  await sheet.getByRole('button', { name: 'Done' }).click()
   await expect(sheet).toBeHidden()
 
-  // The Plan page shows the position in effect, with no reason, and the plan starts higher.
+  // The Plan page shows the position in effect, with no reason, and the plan starts higher. It is
+  // the same plan: a rebuild draws the weeks again in place.
   await expect(panel.getByText('Standard', { exact: true })).toBeVisible()
   await expect(panel.getByText(/held at the steady step|read as Standard/)).toHaveCount(0)
   const standard = (await api.get('/plan')) as PlanWithSessions
-  expect(standard.id).not.toBe(steady.id)
+  expect(standard.id).toBe(steady.id)
   expect(standard.load).toEqual({
     requested: 'standard',
     position: 'standard',
     held: null,
     ageCapped: false,
   })
-  expect(standard.weeks[0]!.targetRunMin).toBeGreaterThan(steady.weeks[0]!.targetRunMin)
+  expect(totalMin(standard)).toBeGreaterThan(totalMin(steady))
 
   // New data arrives, then "Update plan from latest data" re-plans; the position is kept.
   await api.post('/activities', {
@@ -123,7 +133,7 @@ test('choose Standard on the form, see it on the Plan page, and keep it through 
   const kept = (await api.get('/plan')) as PlanWithSessions
   expect(kept.id).toBe(standard.id)
   expect(kept.load).toEqual(standard.load)
-  expect(kept.weeks[0]!.targetRunMin).toBeGreaterThan(steady.weeks[0]!.targetRunMin)
+  expect(totalMin(kept)).toBeGreaterThan(totalMin(steady))
 
   // Change the setting from the Plan page, without a new plan: the panel's Change action opens the
   // form's field on the position the plan is set to, and Apply stays off until another is chosen.
