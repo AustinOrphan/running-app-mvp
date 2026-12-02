@@ -17,6 +17,7 @@ import type {
 import type { Deps } from '../app.ts'
 import { conflict, HttpError, notFound } from '../errors.ts'
 import { parsePlanOptions, toGoal } from '../serialize.ts'
+import { rehomeRuns } from './execution.ts'
 import { generateEnginePlan } from './planEngine.ts'
 import { recordPlanWrite, replanActivePlan } from './replan.ts'
 
@@ -121,8 +122,10 @@ export async function listArchivedPlans(
  * Brings an archived plan back as the active plan. In one transaction the current plan is
  * archived, the restored plan and its goal are made active and an `owner` revision "Plan restored."
  * is written; the rows of the restored plan are not touched, so every id and `externalId` is kept.
- * Then the plan is re-planned once from today (sessions are paired by `pairSessions`, so the ids
- * stay). A re-plan that the quality checklist blocks leaves the plan restored as it was and says so
+ * The transaction re-reads the plan's status, so a second restore of the same plan that lost the
+ * race is refused with 409. The runs linked to the runner's archived plans and dated in the
+ * restored plan's span are handed to it (`rehomeRuns`). Then the plan is re-planned once from today
+ * (sessions are paired by `pairSessions`, so the ids stay). A re-plan that the quality checklist blocks leaves the plan restored as it was and says so
  * in `replanned: false` and `message`. A plan whose goal is finished or dropped, whose race date
  * has passed or that an older generator made is refused with 409.
  */
@@ -142,7 +145,16 @@ export async function restoreArchivedPlan(
   if (block !== null) throw conflict(restoreBlockText(block))
 
   await prisma.$transaction(async (tx) => {
-    await tx.plan.updateMany({ where: { userId, status: 'active' }, data: { status: 'archived' } })
+    // A restore that ran since the read above has made this plan active and archived the rest.
+    const now = await tx.plan.findFirst({
+      where: { id: plan.id, userId },
+      select: { status: true },
+    })
+    if (now?.status !== 'archived') throw conflict(restoreBlockText('already-active'))
+    await tx.plan.updateMany({
+      where: { userId, status: 'active', id: { not: plan.id } },
+      data: { status: 'archived' },
+    })
     await tx.plan.update({ where: { id: plan.id, userId }, data: { status: 'active' } })
     // The restored plan's goal drives the countdown, so exactly that goal is active.
     await tx.goal.updateMany({ where: { userId }, data: { isActive: false } })
@@ -158,6 +170,11 @@ export async function restoreArchivedPlan(
       undo: null,
     })
   })
+
+  // A run is linked to one session in all, and the matcher skips one linked to an archived plan, so
+  // the runs linked to archived plans and dated in the restored plan's span move to it before the
+  // re-plan reads its executions.
+  await rehomeRuns(deps, { userId, to: { planId: plan.id, goalId: plan.goalId }, today })
 
   const restored = { planId: plan.id, goalId: plan.goalId }
   try {
