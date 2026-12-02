@@ -14,7 +14,8 @@ import {
 
 // A run done on the plan that replaced another stays linked to it, because an activity fulfils one
 // session in all and the matcher skips one linked to an archived plan. A restore must hand the runs
-// since the restored plan was archived back to it, so that plan does not read those days as not run.
+// dated in the restored plan's span back to it, from whichever archived plan holds them, so that
+// plan does not read those days as not run.
 
 // A Wednesday. Only Date is faked; timers and promises keep working.
 const WEDNESDAY_NOON = new Date(2026, 9, 21, 12)
@@ -22,7 +23,6 @@ vi.useFakeTimers({ toFake: ['Date'] })
 vi.setSystemTime(WEDNESDAY_NOON)
 
 const day0 = todayIso()
-const day1 = addDays(day0, 1)
 const day2 = addDays(day0, 2)
 const thisMonday = mondayOf(day0)
 
@@ -72,6 +72,8 @@ interface Runner {
   who: TestUser
   first: PlanWithSessions
   second: PlanWithSessions
+  /** Generates one more plan for the same goal, which archives the active one. */
+  generate: () => Promise<PlanWithSessions>
 }
 
 /** A runner whose plan for one goal was generated twice on the same day: the first is archived. */
@@ -103,7 +105,31 @@ async function runnerWithTwoPlans(): Promise<Runner> {
   const statusOf = async (id: string) =>
     (await ctx.prisma.plan.findUniqueOrThrow({ where: { id } })).status
   expect([await statusOf(first.id), await statusOf(second.id)]).toEqual(['archived', 'active'])
-  return { who, first, second }
+  return { who, first, second, generate }
+}
+
+const appDeps = () => ({ prisma: ctx.prisma, config: ctx.config })
+
+/** Which activity each session of the runner's plans holds, as `sessionId -> activityId`. */
+async function linksOf(userId: string): Promise<Map<string, string>> {
+  const rows = await ctx.prisma.planSession.findMany({
+    where: { plan: { userId }, activityId: { not: null } },
+    select: { id: true, activityId: true },
+  })
+  return new Map(rows.map((r) => [r.id, r.activityId!]))
+}
+
+/** The nightly matching, run once, moves no link. */
+async function expectNightlyStable(userId: string): Promise<void> {
+  const before = await linksOf(userId)
+  await runNightlyMatching(appDeps(), { todays: new Map([[userId, day2]]) })
+  expect(await linksOf(userId)).toEqual(before)
+}
+
+/** The plan that holds `activityId`, or null. */
+async function planHolding(activityId: string): Promise<string | null> {
+  const row = await ctx.prisma.planSession.findFirst({ where: { activityId } })
+  return row?.planId ?? null
 }
 
 /** The run session of `planId` on `date`, which the tests link a run to. */
@@ -171,7 +197,7 @@ describe('restoring an archived plan', () => {
     })
 
     // The scheduled matching leaves the link where it is.
-    await runNightlyMatching(deps, { todays: new Map([[who.id, day2]]) })
+    await expectNightlyStable(who.id)
     expect(
       (await ctx.prisma.planSession.findMany({ where: { activityId: run.id } })).map((r) => r.id),
     ).toEqual([onFirst[0]!.id])
@@ -197,36 +223,90 @@ describe('restoring an archived plan', () => {
     expect(paired.execution).not.toBeNull()
     expect(await sessionOf(onSecond.id)).toMatchObject({ activityId: null, linkSource: null })
 
-    const deps = { prisma: ctx.prisma, config: ctx.config }
-    await runNightlyMatching(deps, { todays: new Map([[who.id, day2]]) })
+    await expectNightlyStable(who.id)
     expect(
       (await ctx.prisma.planSession.findMany({ where: { activityId: run.id } })).map((r) => r.id),
     ).toEqual([paired.id])
   })
 
-  test('leaves a run dated before the restored plan was archived where it is', async () => {
+  test('leaves a run dated before the restored plan span where it is', async () => {
     const { who, first, second } = await runnerWithTwoPlans()
-    const onSecond = await runSessionOn(second.id, day0)
-    const run = await addRun(who.id, day0)
-    await runExecutionForActivityToday(
-      { prisma: ctx.prisma, config: ctx.config },
-      { userId: who.id, activityId: run.id },
-    )
-    expect(await sessionOf(onSecond.id)).toMatchObject({ activityId: run.id })
-    // The first plan was archived on the day after the run (nothing writes an archived plan, so
-    // its `updatedAt` is that day).
-    await ctx.prisma.plan.update({
-      where: { id: first.id },
-      data: { updatedAt: new Date(2026, 9, 22, 12) },
+    const weeks = await ctx.prisma.planWeek.findMany({
+      where: { planId: first.id },
+      orderBy: { weekStart: 'asc' },
     })
-    expect(day1).toBe('2026-10-22')
+    const early = addDays(weeks[0]!.weekStart, -3)
+    const run = await addRun(who.id, early)
+    // Held by a session of the active plan, as a link made before the span began would be.
+    const onSecond = await runSessionOn(second.id, day0)
+    await ctx.prisma.planSession.update({
+      where: { id: onSecond.id },
+      data: { activityId: run.id, linkSource: 'owner' },
+    })
 
     vi.setSystemTime(new Date(2026, 9, 23, 12))
     expect((await restore(who, first.id)).status).toBe(200)
 
-    expect(await sessionOf(onSecond.id)).toMatchObject({ activityId: run.id, linkSource: 'auto' })
-    expect(
-      await ctx.prisma.planSession.count({ where: { planId: first.id, activityId: run.id } }),
-    ).toBe(0)
+    expect(await planHolding(run.id)).toBe(second.id)
+    expect(await sessionOf(onSecond.id)).toMatchObject({ activityId: run.id, linkSource: 'owner' })
+    await expectNightlyStable(who.id)
+  })
+
+  test('hands a run on a plan archived earlier to the restored plan (A, B, C, restore A)', async () => {
+    const { who, first, second, generate } = await runnerWithTwoPlans()
+    const run = await addRun(who.id, day0)
+    await runExecutionForActivityToday(appDeps(), { userId: who.id, activityId: run.id })
+    expect(await planHolding(run.id)).toBe(second.id)
+    const third = await generate()
+    // The run stays on B, archived by C.
+    expect(await planHolding(run.id)).toBe(second.id)
+
+    vi.setSystemTime(new Date(2026, 9, 23, 12))
+    expect((await restore(who, first.id)).status).toBe(200)
+
+    expect(await planHolding(run.id)).toBe(first.id)
+    expect(third.id).not.toBe(first.id)
+    await expectNightlyStable(who.id)
+  })
+
+  test('follows the run as the runner toggles between two plans', async () => {
+    const { who, first, second } = await runnerWithTwoPlans()
+    const run = await addRun(who.id, day0)
+    await runExecutionForActivityToday(appDeps(), { userId: who.id, activityId: run.id })
+    expect(await planHolding(run.id)).toBe(second.id)
+
+    vi.setSystemTime(new Date(2026, 9, 23, 12))
+    expect((await restore(who, first.id)).status).toBe(200)
+    expect(await planHolding(run.id)).toBe(first.id)
+    await expectNightlyStable(who.id)
+
+    expect((await restore(who, second.id)).status).toBe(200)
+    expect(await planHolding(run.id)).toBe(second.id)
+    await expectNightlyStable(who.id)
+
+    expect((await restore(who, first.id)).status).toBe(200)
+    expect(await planHolding(run.id)).toBe(first.id)
+    await expectNightlyStable(who.id)
+  })
+
+  test('answers 409 to a second restore of the plan that is being restored', async () => {
+    const { who, first, second } = await runnerWithTwoPlans()
+    const run = await addRun(who.id, day0)
+    await runExecutionForActivityToday(appDeps(), { userId: who.id, activityId: run.id })
+
+    vi.setSystemTime(new Date(2026, 9, 23, 12))
+    const results = await Promise.all([restore(who, first.id), restore(who, first.id)])
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409])
+
+    const statuses = await ctx.prisma.plan.findMany({
+      where: { userId: who.id },
+      select: { id: true, status: true },
+    })
+    expect(Object.fromEntries(statuses.map((p) => [p.id, p.status]))).toEqual({
+      [first.id]: 'active',
+      [second.id]: 'archived',
+    })
+    expect(await planHolding(run.id)).toBe(first.id)
+    await expectNightlyStable(who.id)
   })
 })

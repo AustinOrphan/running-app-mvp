@@ -297,7 +297,6 @@ export function planRouter(deps: Deps): Router {
       userId: req.userId,
       planId: req.params.id,
       today: req.runnerDay.today,
-      tz: req.runnerDay.tz,
     })
     // A restored plan keeps its old creation time and the restore's 'owner' revision is not a weekly
     // one, so a week with no update yet is owed: made now, not at the next start (ADR 0026).
