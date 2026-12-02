@@ -57,7 +57,7 @@ import {
   type DisruptionAction,
   type WindowPlanned,
 } from './disruptions.ts'
-import { failedChecklist, ownedSession, WRITE_TIMEOUT_MS } from './planEngine.ts'
+import { canonicalJson, failedChecklist, ownedSession, WRITE_TIMEOUT_MS } from './planEngine.ts'
 import { raiseAnsweredWithin, raiseWeekOf, saveRaiseAnswer } from './raiseOffer.ts'
 import {
   applyReplan,
@@ -131,14 +131,6 @@ export type ComputedAction =
 /** True when a guard refuses the action. */
 const blocks = (guards: readonly PlanGuardView[]): boolean =>
   guards.some((guard) => guard.effect === 'blocks')
-
-/** The JSON of a value with object keys in order, so equal values hash equally. */
-export function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) => {
-    if (typeof item !== 'object' || item === null || Array.isArray(item)) return item
-    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-  })
-}
 
 function previewHash(parts: {
   diff: PlanDiff

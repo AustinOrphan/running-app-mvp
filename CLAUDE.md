@@ -135,7 +135,8 @@ and CodeQL's `analyze` (not strict, no force push, not enforced for admins). The
   so tests inject synthetic responses and no test touches the network.
 - Open-Meteo stays outside the registry: the weather job (`refreshWeatherCaches`, every 10 minutes)
   fills `ForecastCache` and `ClimateCache`. No request handler waits on it except the forecast route
-  on a never-filled cell (5 s, then 502), `ensureClimate` in plan generation on a cell with
+  on a never-filled cell (5 s, then 502), `ensureClimate` in plan generation and in
+  `POST /api/plan/generate/preview` (both through `draftEnginePlan`) on a cell with
   nothing usable (8 s) and the place search (PL1, ADR 0024: `POST /api/places/search`, `searchPlaces`
   in `server/providers/openMeteo.ts` through `server/services/places.ts`; the geocoder, up to 5 s,
   then a 502 `places.unavailable`; it sends only the typed text and logs nothing that holds it).

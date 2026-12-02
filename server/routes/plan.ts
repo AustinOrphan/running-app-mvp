@@ -1,4 +1,4 @@
-import { Router } from 'express'
+import { Router, type Request } from 'express'
 import { z } from 'zod'
 import { isIsoDate, mondayOf } from '../../shared/dates.ts'
 import { LOAD_APPETITES, PRESET_IDS } from '../../shared/engine/types.ts'
@@ -9,6 +9,7 @@ import { notFound, parse, validationError } from '../errors.ts'
 import { toPlanWeek } from '../serialize.ts'
 import { adjustmentOfPatch } from '../services/adjust.ts'
 import { listDisruptions } from '../services/disruptions.ts'
+import { generateConfirmed, previewGeneratedPlan } from '../services/generatePreview.ts'
 import {
   commitAdjust,
   commitDisruption,
@@ -21,11 +22,7 @@ import {
   previewAction,
   previewAdjust,
 } from '../services/planActions.ts'
-import {
-  generateEnginePlan,
-  linkPlanSession,
-  loadPlanWithSessions,
-} from '../services/planEngine.ts'
+import { linkPlanSession, loadPlanWithSessions } from '../services/planEngine.ts'
 import { requirePlanNotice } from '../services/planNotice.ts'
 import { listArchivedPlans, restoreArchivedPlan } from '../services/planSwitch.ts'
 import { listRevisions, markRevisionSeen } from '../services/revisions.ts'
@@ -52,6 +49,8 @@ const generateBody = z.object({
       method: z.enum(PRESET_IDS).optional(),
     })
     .optional(),
+  // the hash of the preview this generate was confirmed from (`POST /api/plan/generate/preview`)
+  expectHash: z.string().length(64).optional(),
 })
 
 const isoDate = z.string().refine(isIsoDate, 'Use a real date as YYYY-MM-DD.')
@@ -252,22 +251,37 @@ export function planRouter(deps: Deps): Router {
     res.json(await loadPlanWithSessions(deps, req.userId, req.runnerDay.today))
   })
 
-  router.post('/generate', async (req, res) => {
-    const body = parse(generateBody, req.body)
-    await requirePlanNotice(prisma, req.userId, req.runnerDay.today)
-    const options = {
+  /** The generate request's own arguments: the goal, the day and the options, older names included. */
+  const generateArgs = (req: Request, body: z.infer<typeof generateBody>) => ({
+    userId: req.userId,
+    goalId: body.goalId,
+    today: req.runnerDay.today,
+    options: {
       ...(body.strengthPreference === undefined
         ? {}
         : { strengthSessions: body.strengthPreference }),
       ...body.options,
-    }
-    const plan = await generateEnginePlan(deps, {
-      userId: req.userId,
-      goalId: body.goalId,
-      today: req.runnerDay.today,
-      options,
-    })
-    res.status(201).json(plan)
+    },
+  })
+
+  // A new plan: it archives the plan in force (`GET /archived` lists it and
+  // `POST /archived/:id/restore` brings it back). A request that sends `expectHash` is refused
+  // with 409 `stale-preview` when the preview it was confirmed from is out of date; without it
+  // nothing is checked.
+  router.post('/generate', async (req, res) => {
+    const body = parse(generateBody, req.body)
+    await requirePlanNotice(prisma, req.userId, req.runnerDay.today)
+    const args = generateArgs(req, body)
+    res.status(201).json(await generateConfirmed(deps, args, body.expectHash))
+  })
+
+  // What a generate would build and what it would replace, read against the plan in force. Writes
+  // no plan, goal or revision; the one outside read is the climate of a goal that has none yet
+  // (`ensureClimate`, up to 8 s).
+  router.post('/generate/preview', async (req, res) => {
+    const body = parse(generateBody, req.body)
+    await requirePlanNotice(prisma, req.userId, req.runnerDay.today)
+    res.json(await previewGeneratedPlan(deps, generateArgs(req, body)))
   })
 
   router.post('/replan', async (req, res) => {
