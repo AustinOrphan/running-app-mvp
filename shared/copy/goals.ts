@@ -34,6 +34,17 @@ export const GOALS_TEMPLATES = {
     { goal: 'text', date: 'date' },
     { fallback: 'An earlier plan for this goal was archived.' },
   ),
+  // The same note when the goal has a plan now. The archived plan is an earlier plan of the goal: after
+  // a goal switch or a restore it need not be the one the current plan replaced, so the note says
+  // only when it was archived.
+  'goals.restore.note-replaced': tpl(
+    'An earlier plan for this goal, archived on {date}, can be brought back. The current plan is kept as archived.',
+    { date: 'date' },
+    {
+      fallback:
+        'An earlier plan for this goal can be brought back. The current plan is kept as archived.',
+    },
+  ),
   'goals.restore.button': tpl('Restore this plan', {}, { shape: 'label' }),
   'goals.restore.done': tpl('Plan restored.'),
   'goals.restore.not-updated': tpl(
@@ -92,6 +103,15 @@ export function activateBuiltText(goal: string): string {
 /** "The plan for <goal> was archived on 22 Oct." for the day (YYYY-MM-DD) it was archived. */
 export function restoreNoteText(goal: string, archivedOn: string): string {
   return render(T['goals.restore.note'], { goal, date: { kind: 'date', iso: archivedOn } }, UNITS)
+}
+
+/** "An earlier plan for this goal, archived on 22 Oct, can be brought back. ..." for a goal that has a plan now. */
+export function restoreReplacedNoteText(archivedOn: string): string {
+  return render(
+    T['goals.restore.note-replaced'],
+    { date: { kind: 'date', iso: archivedOn } },
+    UNITS,
+  )
 }
 
 export const RESTORE_BUTTON_LABEL = render(T['goals.restore.button'], {}, UNITS)
