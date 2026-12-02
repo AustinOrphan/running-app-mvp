@@ -201,8 +201,8 @@ interface GenerateFormProps {
   initialCycle?: RecoveryCycle | null | undefined
   /** The plan shape to start from: the one the plan being replaced was generated with. */
   initialMethod?: PresetId | undefined
-  /** The strength sessions a week to start from: the one the plan being replaced was generated with. */
-  initialStrength?: 0 | 1 | 2 | null | undefined
+  /** The strength sessions a week to start from: the one the plan being replaced reads now. */
+  initialStrength?: number | null | undefined
   /** The persistent hold the server reports for the runner, read from the plan being replaced. */
   held?: PersistentHold | null | undefined
   onDone?: () => void
@@ -227,7 +227,9 @@ function GenerateForm({
   // Only a cycle the runner picked is sent; `auto` leaves the option out so the plan decides it.
   const [cycle, setCycle] = useState<CycleChoice>(initialCycle ?? 'auto')
   const [strength, setStrength] = useState<'0' | '1' | '2'>(
-    initialStrength == null ? '2' : (String(initialStrength) as '0' | '1' | '2'),
+    initialStrength === 0 || initialStrength === 1 || initialStrength === 2
+      ? (String(initialStrength) as '0' | '1' | '2')
+      : '2',
   )
   const [load, setLoad] = useState<LoadAppetite>(initialLoad ?? 'steady')
   // The plan shape the runner picked; the one shown and sent is read from it below.
@@ -1947,7 +1949,11 @@ export function PlanPage() {
               initialLoad={plan.data.load?.requested}
               initialCycle={plan.data.recoveryCycle}
               initialMethod={plan.data.method?.requested}
-              initialStrength={plan.data.strengthSessions}
+              initialStrength={
+                'strengthSessionsInUse' in plan.data
+                  ? (plan.data.strengthSessionsInUse ?? plan.data.strengthSessions)
+                  : plan.data.strengthSessions
+              }
               held={planShapeHold(plan.data.method, plan.data.load)}
               onDone={() => {
                 setRegenerating(false)

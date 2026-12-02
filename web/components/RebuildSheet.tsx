@@ -12,6 +12,8 @@ import {
   rebuildChange,
   rebuildFromDataLine,
   rebuildReleasedLine,
+  rebuildSessionsText,
+  rebuildStrengthText,
   rebuildText,
   rebuildUnchangedLine,
 } from '../../shared/copy/rebuild.ts'
@@ -19,9 +21,11 @@ import { offlineLine, stalePreviewLine } from '../../shared/copy/windowView.ts'
 import { distanceClassOf } from '../../shared/engine/goal.ts'
 import type { LoadAppetite, PresetId } from '../../shared/engine/types.ts'
 import type {
+  PlanPhase,
   PlanPreview,
   PlanRevisionView,
   PlanWithSessions,
+  RebuildFacts,
   RebuildSettings,
   RebuildWeekFigures,
   RebuildWeekRow,
@@ -42,7 +46,7 @@ import {
 import { useProfile } from '../api/profile.ts'
 import { useSettings } from '../api/settings.ts'
 import { Button } from './Button.tsx'
-import { formatShortDate } from './format.ts'
+import { formatShortDate, phaseLabel } from './format.ts'
 import { LoadField } from './LoadField.tsx'
 import { PlanShapeField } from './PlanShapeField.tsx'
 import { Segmented } from './Segmented.tsx'
@@ -96,9 +100,38 @@ function longRunText(min: number | undefined): string {
   return min === undefined || min <= 0 ? NO_VALUE : `${String(min)} min`
 }
 
+/** The phases the Plan page names by their own word; a build week with no recovery mark is "Loading". */
+const OWN_WORD_PHASES: readonly string[] = [
+  'restart',
+  'base1',
+  'base2',
+  'base',
+  'endurance',
+  'specific',
+  'peak',
+  'taper',
+  'race',
+]
+
+/** A week's type as the Plan page names it: Recovery, then the phase's own word, else Loading. */
 function kindText(figures: RebuildWeekFigures | undefined): string {
   if (figures === undefined) return NO_VALUE
-  return rebuildText(figures.isRecovery ? 'rebuild.weeks.recovery' : 'rebuild.weeks.loading')
+  if (figures.isRecovery) return rebuildText('rebuild.weeks.recovery')
+  return OWN_WORD_PHASES.includes(figures.phase)
+    ? phaseLabel(figures.phase as PlanPhase)
+    : rebuildText('rebuild.weeks.loading')
+}
+
+function sessionsText(figures: RebuildWeekFigures | undefined): string {
+  return figures === undefined
+    ? NO_VALUE
+    : rebuildSessionsText(figures.runDays, figures.qualitySessions)
+}
+
+function strengthText(figures: RebuildWeekFigures | undefined): string {
+  return figures === undefined
+    ? NO_VALUE
+    : rebuildStrengthText(figures.strengthSessions, figures.strengthBlock)
 }
 
 /** One cell: the figure before and after as "from to to", the one figure when it does not move. */
@@ -110,13 +143,24 @@ function cell(
 }
 
 /** The weeks a rebuild changes, with each figure as it was and as it becomes. */
-function WeeksTable({ rows, unchanged }: { rows: readonly RebuildWeekRow[]; unchanged: number }) {
+function WeeksTable({
+  rows,
+  unchanged,
+  diffEmpty,
+}: {
+  rows: readonly RebuildWeekRow[]
+  unchanged: number
+  /** The settings change no session either: the weeks do not move and nor do the sessions in them. */
+  diffEmpty: boolean
+}) {
   const rest = rebuildUnchangedLine(unchanged)
   return (
     <div className={styles.weeks}>
       <p className={styles.subheading}>{rebuildText('rebuild.weeks.heading')}</p>
       {rows.length === 0 ? (
-        <p className={styles.text}>{rebuildText('rebuild.weeks.none')}</p>
+        <p className={styles.text}>
+          {rebuildText(diffEmpty ? 'rebuild.weeks.stored' : 'rebuild.weeks.none')}
+        </p>
       ) : (
         <ScrollTable label={rebuildText('rebuild.weeks.table')}>
           <table className={styles.table}>
@@ -125,6 +169,7 @@ function WeeksTable({ rows, unchanged }: { rows: readonly RebuildWeekRow[]; unch
                 <th scope="col">{rebuildText('rebuild.weeks.col-week')}</th>
                 <th scope="col">{rebuildText('rebuild.weeks.col-running')}</th>
                 <th scope="col">{rebuildText('rebuild.weeks.col-long')}</th>
+                <th scope="col">{rebuildText('rebuild.weeks.col-sessions')}</th>
                 <th scope="col">{rebuildText('rebuild.weeks.col-kind')}</th>
                 <th scope="col">{rebuildText('rebuild.weeks.col-strength')}</th>
               </tr>
@@ -135,10 +180,9 @@ function WeeksTable({ rows, unchanged }: { rows: readonly RebuildWeekRow[]; unch
                   <th scope="row">{formatShortDate(row.weekStart)}</th>
                   <td>{cell(row, (f) => hoursText(f?.targetRunMin))}</td>
                   <td>{cell(row, (f) => longRunText(f?.longRunMin))}</td>
+                  <td>{cell(row, sessionsText)}</td>
                   <td>{cell(row, kindText)}</td>
-                  <td>
-                    {cell(row, (f) => (f === undefined ? NO_VALUE : String(f.strengthSessions)))}
-                  </td>
+                  <td>{cell(row, strengthText)}</td>
                 </tr>
               ))}
             </tbody>
@@ -214,6 +258,13 @@ export function RebuildSheet({ plan, onStartNew, onClose }: RebuildSheetProps) {
   useEffect(() => {
     if (done !== null) heading.current?.focus()
   }, [done])
+
+  // The same when the settings step gives way to the preview or to its error: the Preview button
+  // that held focus is gone. Only the step change moves focus, not a newer preview in place.
+  const stepShown = asked !== null && (preview.data !== undefined || preview.isError)
+  useEffect(() => {
+    if (stepShown) heading.current?.focus()
+  }, [stepShown])
 
   function apply(made: PlanPreview) {
     if (asked === null || made.blocked || made.rebuild?.noop === true) return
@@ -331,21 +382,44 @@ export function RebuildSheet({ plan, onStartNew, onClose }: RebuildSheetProps) {
     const facts = made.rebuild
     const noop = facts?.noop === true
     const fromData = noop || facts === undefined ? null : rebuildFromDataLine(facts.fromData)
+    const releasedLine = (released: RebuildFacts['releasedTargets'][number]) =>
+      rebuildReleasedLine(
+        released,
+        facts?.weeks.find((row) => row.weekStart === released.weekStart)?.after?.isRecovery ===
+          true,
+      )
+    // Settings that are stored but move no week and no session: the diff is empty too.
+    const storedOnly = facts !== undefined && facts.weeks.length === 0 && made.diff.empty
+    const stepHeading = (
+      <div role="status">
+        <h3 ref={heading} tabIndex={-1} className={styles.stepHeading}>
+          {rebuildText('rebuild.preview.heading')}
+        </h3>
+      </div>
+    )
     body = noop ? (
-      <p className={styles.text}>{rebuildText('rebuild.noop')}</p>
+      <>
+        {stepHeading}
+        <p className={styles.text}>{rebuildText('rebuild.noop')}</p>
+      </>
     ) : (
       <>
+        {stepHeading}
         <PreviewPanel
           preview={made}
           units={units}
           notice={notice}
           lead={[made.summary]}
           facts={fromData === null ? [] : [fromData]}
-          notes={(facts?.releasedTargets ?? []).map(rebuildReleasedLine)}
+          notes={(facts?.releasedTargets ?? []).map(releasedLine)}
           warnings={newWarnings(made.warnings, plan.warnings)}
         >
           {facts === undefined ? null : (
-            <WeeksTable rows={facts.weeks} unchanged={facts.unchangedWeeks} />
+            <WeeksTable
+              rows={facts.weeks}
+              unchanged={facts.unchangedWeeks}
+              diffEmpty={made.diff.empty}
+            />
           )}
         </PreviewPanel>
         {failure !== null ? (
@@ -380,7 +454,7 @@ export function RebuildSheet({ plan, onStartNew, onClose }: RebuildSheetProps) {
               apply(made)
             }}
           >
-            {rebuildText('rebuild.apply')}
+            {rebuildText(storedOnly ? 'rebuild.apply-stored' : 'rebuild.apply')}
           </Button>
         )}
       </>
@@ -388,9 +462,16 @@ export function RebuildSheet({ plan, onStartNew, onClose }: RebuildSheetProps) {
   } else if (preview.isError) {
     const offline = preview.error instanceof ApiError && preview.error.status === 0
     body = (
-      <p role="alert" className={styles.errorText}>
-        {offline ? offlineLine(units) : rebuildText('rebuild.load-error')}
-      </p>
+      <>
+        <div role="status">
+          <h3 ref={heading} tabIndex={-1} className={styles.stepHeading}>
+            {rebuildText('rebuild.error.heading')}
+          </h3>
+        </div>
+        <p role="alert" className={styles.errorText}>
+          {offline ? offlineLine(units) : rebuildText('rebuild.load-error')}
+        </p>
+      </>
     )
     footer = (
       <>

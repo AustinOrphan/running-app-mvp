@@ -42,15 +42,32 @@ export const REBUILD_TEMPLATES = {
   'rebuild.weeks.col-long': tpl('Long run', {}, { shape: 'label' }),
   'rebuild.weeks.col-kind': tpl('Week type', {}, { shape: 'label' }),
   'rebuild.weeks.col-strength': tpl('Strength', {}, { shape: 'label' }),
+  'rebuild.weeks.col-sessions': tpl('Runs', {}, { shape: 'label' }),
   'rebuild.weeks.loading': tpl('Loading', {}, { shape: 'label' }),
   'rebuild.weeks.recovery': tpl('Recovery', {}, { shape: 'label' }),
+  'rebuild.weeks.sessions': tpl(
+    '{runs}, {quality} quality',
+    { runs: 'text', quality: 'count' },
+    { shape: 'label' },
+  ),
+  'rebuild.weeks.strength-block': tpl('{n} in the block', { n: 'count' }, { shape: 'label' }),
   'rebuild.weeks.change': tpl('{from} to {to}', { from: 'text', to: 'text' }, { shape: 'label' }),
   'rebuild.weeks.unchanged-one': tpl('One other week stays as it is.'),
   'rebuild.weeks.unchanged-many': tpl('{n} other weeks stay as they are.', { n: 'count' }),
   'rebuild.weeks.none': tpl('No week changes its figures. Only the sessions inside weeks move.'),
+  'rebuild.weeks.stored': tpl(
+    'These settings are stored but change no week or session. Later updates draw the plan with them.',
+  ),
+  'rebuild.apply-stored': tpl('Save the settings', {}, { shape: 'label' }),
+  'rebuild.preview.heading': tpl('What these settings change', {}, { shape: 'label' }),
+  'rebuild.error.heading': tpl('The preview did not load', {}, { shape: 'label' }),
 
   'rebuild.released': tpl(
     'The target of {asked} you set for the week of {date} is not kept: a recovery week now falls there, at {now}. Undo gives it back.',
+    { asked: 'weekMinutes', date: 'date', now: 'weekMinutes' },
+  ),
+  'rebuild.released-set': tpl(
+    'The target of {asked} you set for the week of {date} is not kept: the new settings set that week at {now}. Undo gives it back.',
     { asked: 'weekMinutes', date: 'date', now: 'weekMinutes' },
   ),
   'rebuild.from-data': tpl(
@@ -119,14 +136,36 @@ export function rebuildFromDataLine(
   return render(REBUILD_TEMPLATES['rebuild.from-data'], { part }, 'km')
 }
 
-/** The sentence for a target of the runner's that the new settings take back. */
-export function rebuildReleasedLine(released: {
-  weekStart: string
-  askedMin: number
-  nowMin: number
-}): string {
+/** "4 runs, 1 quality": a week's run days and quality sessions. */
+export function rebuildSessionsText(runDays: number, quality: number): string {
   return render(
-    REBUILD_TEMPLATES['rebuild.released'],
+    REBUILD_TEMPLATES['rebuild.weeks.sessions'],
+    { runs: plural(runDays, 'run'), quality: { kind: 'count', n: quality } },
+    'km',
+  )
+}
+
+/** The strength sessions of a week, with "in the block" when the week is in the strength block. */
+export function rebuildStrengthText(sessions: number, inBlock: boolean): string {
+  return inBlock
+    ? render(
+        REBUILD_TEMPLATES['rebuild.weeks.strength-block'],
+        { n: { kind: 'count', n: sessions } },
+        'km',
+      )
+    : String(sessions)
+}
+
+/**
+ * The sentence for a target of the runner's that the new settings take back; `recovery` is whether
+ * the week is a recovery week under the new settings, else the settings set its figure some other way.
+ */
+export function rebuildReleasedLine(
+  released: { weekStart: string; askedMin: number; nowMin: number },
+  recovery: boolean,
+): string {
+  return render(
+    REBUILD_TEMPLATES[recovery ? 'rebuild.released' : 'rebuild.released-set'],
     {
       asked: { kind: 'minutes', min: released.askedMin },
       date: { kind: 'date', iso: released.weekStart },

@@ -13,7 +13,9 @@ import {
 } from './helpers.tsx'
 import {
   AVAILABLE,
+  makeDiff,
   makeProfile,
+  makeRebuildFigures,
   makeRebuildPreview,
   makeRevision,
   makeV2Plan,
@@ -204,7 +206,13 @@ describe('Rebuild from today, the preview', () => {
     const cells = within(row)
       .getAllByRole('cell')
       .map((cell) => cell.textContent)
-    expect(cells).toEqual(['5.0 h to 3.5 h', '100 min to 70 min', 'Loading to Recovery', '2 to 1'])
+    expect(cells).toEqual([
+      '5.0 h to 3.5 h',
+      '100 min to 70 min',
+      '4 runs, 1 quality',
+      'Loading to Recovery',
+      '2 in the block to 1 in the block',
+    ])
     expect(within(dialog).getByText('3 other weeks stay as they are.')).toBeInTheDocument()
     expect(
       within(dialog).getByText(
@@ -212,6 +220,93 @@ describe('Rebuild from today, the preview', () => {
       ),
     ).toBeInTheDocument()
     expectCleanCopy(dialog)
+  })
+
+  test('names a taper week, and shows the run days, quality sessions and strength block that change', async () => {
+    const { dialog } = await previewed(
+      makeRebuildPreview(
+        {},
+        {
+          weeks: [
+            {
+              weekStart: '2027-01-18',
+              before: makeRebuildFigures({ phase: 'taper', runDays: 5, strengthBlock: true }),
+              after: makeRebuildFigures({
+                phase: 'taper',
+                runDays: 4,
+                qualitySessions: 0,
+                strengthBlock: false,
+              }),
+            },
+            {
+              weekStart: '2027-01-25',
+              before: makeRebuildFigures({ phase: 'race', targetRunMin: 200 }),
+              after: makeRebuildFigures({ phase: 'race', targetRunMin: 180 }),
+            },
+          ],
+        },
+      ),
+    )
+    const taper = within(dialog).getByRole('row', { name: /18 Jan/ })
+    expect(
+      within(taper)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    ).toEqual([
+      '4.5 h',
+      '90 min',
+      '5 runs, 1 quality to 4 runs, 0 quality',
+      'Taper',
+      '2 in the block to 2',
+    ])
+    expect(
+      within(within(dialog).getByRole('row', { name: /25 Jan/ })).getAllByRole('cell')[3],
+    ).toHaveTextContent('Race week')
+  })
+
+  test('says that stored settings change no week or session, and words the button for it', async () => {
+    const { dialog } = await previewed(
+      makeRebuildPreview(
+        { diff: makeDiff([], []) },
+        { weeks: [], unchangedWeeks: 4, changed: ['strengthSessions'] },
+      ),
+    )
+    expect(
+      within(dialog).getByText(/These settings are stored but change no week or session/),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText(/No week changes its figures/)).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Save the settings' })).toBeEnabled()
+  })
+
+  test('words a released target by the week it lands on', async () => {
+    const { dialog } = await previewed(
+      makeRebuildPreview(
+        {},
+        {
+          weeks: [
+            {
+              weekStart: '2027-01-18',
+              before: makeRebuildFigures({ targetRunMin: 330 }),
+              after: makeRebuildFigures({ targetRunMin: 270 }),
+            },
+          ],
+          releasedTargets: [{ weekStart: '2027-01-18', askedMin: 330, nowMin: 270 }],
+        },
+      ),
+    )
+    expect(
+      within(dialog).getByText(
+        'The target of 5.5 h you set for the week of 18 Jan is not kept: the new settings set that week at 4.5 h. Undo gives it back.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText(/a recovery week now falls there/)).not.toBeInTheDocument()
+  })
+
+  test('moves focus to the preview heading when the preview opens', async () => {
+    const { dialog } = await previewed()
+    expect(
+      within(dialog).getByRole('heading', { name: 'What these settings change' }),
+    ).toHaveFocus()
   })
 
   test('says how much an update from new runs alone would change', async () => {
@@ -385,7 +480,7 @@ describe('Rebuild from today, applying it', () => {
 describe('Rebuild from today, a new plan', () => {
   test('is one quiet step away, says the current plan is kept, and opens the new-plan form', async () => {
     const { user, calls, dialog } = await openRebuild(
-      makeV2Plan({ strengthSessions: 1, strengthSessionsInUse: 1 }),
+      makeV2Plan({ strengthSessions: 2, strengthSessionsInUse: 1 }),
       { 'POST /api/plan/generate': () => ({ status: 201, body: makeV2Plan() }) },
     )
     expect(
@@ -395,7 +490,7 @@ describe('Rebuild from today, a new plan', () => {
     expect(screen.queryByRole('dialog', { name: 'Rebuild from today' })).not.toBeInTheDocument()
     const form = await screen.findByRole('dialog', { name: 'Start a new plan' })
     expect(within(form).getByRole('link', { name: 'Goals' })).toHaveAttribute('href', '/goals')
-    // the form starts from the plan, as the rebuild does
+    // the form starts from what the plan reads now, as the rebuild does
     checked(within(form).getByRole('radiogroup', { name: 'Strength sessions a week' }), '1')
     await user.click(within(form).getByRole('button', { name: 'Generate plan' }))
     await waitFor(() => {
