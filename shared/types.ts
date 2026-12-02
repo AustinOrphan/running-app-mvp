@@ -1330,6 +1330,12 @@ export interface PlanWithSessions extends PlanWithWeeks {
    * plan. Regenerate starts from it.
    */
   recoveryCycle: RecoveryCycle | null
+  /**
+   * The strength sessions a week the plan was generated with (`options.strengthSessions`). Null when
+   * none was chosen, so the profile's preference decided it, and for a version-1 plan. Regenerate
+   * starts from it.
+   */
+  strengthSessions: 0 | 1 | 2 | null
 }
 /** The `details` of the 409 that `POST /api/goals/:id/activate` answers while a plan follows another goal. */
 export interface ActivateRequiresPlan {

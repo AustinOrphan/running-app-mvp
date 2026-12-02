@@ -199,6 +199,8 @@ interface GenerateFormProps {
   initialCycle?: RecoveryCycle | null | undefined
   /** The plan shape to start from: the one the plan being replaced was generated with. */
   initialMethod?: PresetId | undefined
+  /** The strength sessions a week to start from: the one the plan being replaced was generated with. */
+  initialStrength?: 0 | 1 | 2 | null | undefined
   /** The persistent hold the server reports for the runner, read from the plan being replaced. */
   held?: PersistentHold | null | undefined
   onDone?: () => void
@@ -210,6 +212,7 @@ function GenerateForm({
   initialLoad,
   initialCycle,
   initialMethod,
+  initialStrength,
   held = null,
   onDone,
 }: GenerateFormProps) {
@@ -221,7 +224,9 @@ function GenerateForm({
   const [goalId, setGoalId] = useState(preferred?.id ?? '')
   // Only a cycle the runner picked is sent; `auto` leaves the option out so the plan decides it.
   const [cycle, setCycle] = useState<CycleChoice>(initialCycle ?? 'auto')
-  const [strength, setStrength] = useState<'0' | '1' | '2'>('2')
+  const [strength, setStrength] = useState<'0' | '1' | '2'>(
+    initialStrength == null ? '2' : (String(initialStrength) as '0' | '1' | '2'),
+  )
   const [load, setLoad] = useState<LoadAppetite>(initialLoad ?? 'steady')
   // The plan shape the runner picked; the one shown and sent is read from it below.
   const [method, setMethod] = useState<PresetId>(initialMethod ?? 'default')
@@ -1916,8 +1921,9 @@ export function PlanPage() {
           }}
         >
           <p className={styles.explain}>
-            Regenerating archives this plan and builds a new one. Edited weeks are not carried over.
-            Reviews are kept.
+            Regenerating builds a new plan from today. This plan is kept, and you can bring it back
+            from <Link to="/goals">Goals</Link>. Edited weeks are not carried over. Reviews are
+            kept.
           </p>
           {eligible.length === 0 ? (
             <p className={styles.explain}>
@@ -1930,6 +1936,7 @@ export function PlanPage() {
               initialLoad={plan.data.load?.requested}
               initialCycle={plan.data.recoveryCycle}
               initialMethod={plan.data.method?.requested}
+              initialStrength={plan.data.strengthSessions}
               held={planShapeHold(plan.data.method, plan.data.load)}
               onDone={() => {
                 setRegenerating(false)

@@ -1184,6 +1184,56 @@ describe('Plan page, the load setting in effect', () => {
     }
     expect('recoveryCycle' in body.options).toBe(false)
   })
+
+  test.each([0, 1, 2] as const)(
+    'Regenerate plan starts from the %s strength sessions the plan was generated with',
+    async (stored) => {
+      const user = userEvent.setup()
+      const { calls } = mockApi(
+        routes(makeV2Plan({ strengthSessions: stored }), {
+          'POST /api/plan/generate': () => ({ status: 201, body: makeV2Plan() }),
+        }),
+      )
+      renderPlan()
+      await user.click(await screen.findByRole('button', { name: 'Regenerate plan' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Regenerate plan' })
+      const group = within(dialog).getByRole('radiogroup', { name: 'Strength sessions a week' })
+      expect(within(group).getByRole('radio', { name: String(stored) })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      )
+      await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
+      await waitFor(() => {
+        expect(calls.some((c) => c.method === 'POST' && c.url === '/api/plan/generate')).toBe(true)
+      })
+      expect(calls.find((c) => c.url === '/api/plan/generate')?.body).toMatchObject({
+        options: { strengthSessions: stored },
+      })
+    },
+  )
+
+  test('Regenerate plan falls back to 2 strength sessions when the plan holds no choice', async () => {
+    const user = userEvent.setup()
+    mockApi(routes(makeV2Plan({ strengthSessions: null })))
+    renderPlan()
+    await user.click(await screen.findByRole('button', { name: 'Regenerate plan' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Regenerate plan' })
+    const group = within(dialog).getByRole('radiogroup', { name: 'Strength sessions a week' })
+    expect(within(group).getByRole('radio', { name: '2' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  test('the Regenerate sheet says the plan is kept and links to Goals to bring it back', async () => {
+    const user = userEvent.setup()
+    mockApi(routes(makeV2Plan()))
+    renderPlan()
+    await user.click(await screen.findByRole('button', { name: 'Regenerate plan' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Regenerate plan' })
+    expect(
+      within(dialog).getByText(/This plan is kept, and you can bring it back from/),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'Goals' })).toHaveAttribute('href', '/goals')
+    expect(within(dialog).queryByText(/archives this plan/)).not.toBeInTheDocument()
+  })
 })
 
 // A loading week run past its plan is taken as run (rules g-2, g-6): the stored target and baseline

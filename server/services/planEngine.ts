@@ -120,7 +120,9 @@ function present(
 ): PlanWithSessions {
   const { zones } = paces
   const engine = plan.generatorVersion >= 2 ? toPlanEngineFields(plan) : null
-  const chosenCycle = engine === null ? undefined : parsePlanOptions(plan.options).recoveryCycle
+  const chosenOptions = engine === null ? {} : parsePlanOptions(plan.options)
+  const chosenCycle = chosenOptions.recoveryCycle
+  const chosenStrength = chosenOptions.strengthSessions
   const shown = plan.sessions.map((row) => withDistanceEstimate(toPlanSession(row), paces))
   // a report of sore quads hides the downhill flags for the pause, with no re-plan (rule H5)
   const sessions = pause === undefined ? shown : pausedOnRead(shown, pause.checkins, pause.today)
@@ -146,6 +148,8 @@ function present(
     method,
     // a stored value that is neither cycle is not a choice, as the engine reads it
     recoveryCycle: chosenCycle === '2:1' || chosenCycle === '3:1' ? chosenCycle : null,
+    strengthSessions:
+      chosenStrength === 0 || chosenStrength === 1 || chosenStrength === 2 ? chosenStrength : null,
   }
 }
 

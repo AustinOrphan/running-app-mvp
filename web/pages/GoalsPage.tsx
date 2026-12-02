@@ -52,6 +52,7 @@ import {
   RESTORE_NOT_UPDATED_TEXT,
   activateBuiltText,
   restoreNoteText,
+  restoreReplacedNoteText,
 } from '../../shared/copy/goals.ts'
 import { outlookLine, resultButtonLabel, resultButtonName } from '../../shared/copy/trackRecord.ts'
 import { useRunnerDayOf, useRunnerToday } from '../api/today.ts'
@@ -678,8 +679,10 @@ function GoalOutlook({ goal, hasResult }: { goal: Goal; hasResult: boolean }) {
 interface GoalRowProps {
   goal: Goal
   units: Units
-  /** The newest archived plan of this goal that can come back, when the goal's plan is gone. */
+  /** The newest archived plan of this goal that can come back; for the plan's own goal it is the plan the current one replaced. */
   archived: ArchivedPlanView | null
+  /** The goal has the active plan now, so `archived` is what that plan replaced. */
+  hasPlan: boolean
   /**
    * What the track record holds for this goal's race: the recorded result, or null when there is
    * none. Undefined while the record is not loaded, when neither button is offered.
@@ -689,7 +692,7 @@ interface GoalRowProps {
   onRecordResult: () => void
 }
 
-function GoalRow({ goal, units, archived, result, onEdit, onRecordResult }: GoalRowProps) {
+function GoalRow({ goal, units, archived, hasPlan, result, onEdit, onRecordResult }: GoalRowProps) {
   const nameId = useId()
   const noteId = useId()
   const runnerToday = useRunnerToday()
@@ -838,7 +841,9 @@ function GoalRow({ goal, units, archived, result, onEdit, onRecordResult }: Goal
           {archived !== null ? (
             <div className={styles.restore}>
               <p id={noteId} className={styles.note}>
-                {restoreNoteText(archived.goalName, dayOf(new Date(archived.archivedAt)))}
+                {hasPlan
+                  ? restoreReplacedNoteText(dayOf(new Date(archived.archivedAt)))
+                  : restoreNoteText(archived.goalName, dayOf(new Date(archived.archivedAt)))}
               </p>
               <Button
                 variant="secondary"
@@ -901,9 +906,11 @@ export function GoalsPage() {
     return record.data.races.find((race) => race.goalId === goal.id) ?? null
   }
 
-  /** The newest archived plan of a goal that can come back, unless the goal has the plan now. */
+  /**
+   * The newest archived plan of a goal that can come back. For the goal that has the plan now it is
+   * the plan the current one replaced, so a regenerate can be undone and the undo undone.
+   */
   function restorableFor(goal: Goal): ArchivedPlanView | null {
-    if (plan.data?.goalId === goal.id) return null
     return archivedPlans.data?.find((p) => p.goalId === goal.id && p.restorable) ?? null
   }
 
@@ -945,6 +952,7 @@ export function GoalsPage() {
             goal={goal}
             units={units}
             archived={restorableFor(goal)}
+            hasPlan={plan.data?.goalId === goal.id}
             result={resultFor(goal)}
             onEdit={() => {
               setEditing(goal)
