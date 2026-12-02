@@ -1,7 +1,7 @@
 // Version-2 plans: generate with the engine, re-plan, persist weeks, sessions and revisions, and
 // link an activity to a session. The owner's edits of a session are `adjust.ts`. The engine
 // decides; this module gathers, persists and guards.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { addDays, daysBetween, mondayOf } from '../../shared/dates.ts'
 import {
   ACTIVITY_TYPE_WORDS,
@@ -86,7 +86,7 @@ import { withGutTrainingOption } from './fuel.ts'
 import { ensureClimate } from './weatherCache.ts'
 import { MAX_PLAN_WEEKS } from './plan.ts'
 import { recordPrediction } from './predictionLog.ts'
-import { recordPlanWrite } from './replan.ts'
+import { headRevisionOf, recordPlanWrite } from './replan.ts'
 
 /** A plan's rows are written in one transaction; long plans have a thousand sessions. */
 export const WRITE_TIMEOUT_MS = 60_000
@@ -266,6 +266,58 @@ export function sessionRow(planId: string, spec: SessionSpec, externalId: string
   }
 }
 
+/** The JSON of a value with object keys in order, so equal values hash equally. */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return item
+    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+  })
+}
+
+/**
+ * The hash of a generate's preview: the goal (id and name), the plan it replaces and that plan's
+ * newest revision, today, the options the plan is stored with, and the draft's weeks, sessions,
+ * warnings, feasibility and params version: everything the preview shows or the write stores. The
+ * preview and the generate both compute it, so a generate compares the draft it is about to write.
+ */
+export function generateHash(parts: {
+  goal: { id: string; name: string }
+  replaces: string | null
+  head: string | null
+  today: string
+  options: unknown
+  draft: Pick<
+    ReturnType<typeof buildPlan>,
+    'weeks' | 'sessions' | 'warnings' | 'feasibility' | 'paramsVersion'
+  >
+}): string {
+  return createHash('sha256')
+    .update(
+      canonicalJson({
+        goalId: parts.goal.id,
+        goalName: parts.goal.name,
+        replaces: parts.replaces,
+        head: parts.head,
+        today: parts.today,
+        options: parts.options,
+        weeks: parts.draft.weeks,
+        sessions: parts.draft.sessions,
+        warnings: parts.draft.warnings,
+        feasibility: parts.draft.feasibility,
+        paramsVersion: parts.draft.paramsVersion,
+      }),
+    )
+    .digest('hex')
+}
+
+/** A generate that carried `expectHash` found the plan it would build or replace changed. */
+export class StaleGenerate extends Error {
+  constructor() {
+    super('The plan changed after the preview was shown.')
+    this.name = 'StaleGenerate'
+  }
+}
+
 export function failedChecklist(checklist: ChecklistResult[]): HttpError | null {
   const failed = checklist.filter((item) => !item.ok)
   if (failed.length === 0) return null
@@ -273,20 +325,21 @@ export function failedChecklist(checklist: ChecklistResult[]): HttpError | null 
 }
 
 /**
- * Runs `buildPlan`, the checklist, persists plan, weeks, sessions and one revision: 'generate', or
- * 'goal-switch' when Make active builds the plan for another goal. Nothing is written unless the
- * plan passes the checklist, so a refusal leaves the goals and the current plan as they were.
+ * Draws a new plan for a goal and writes nothing to a plan, a goal or the revision log: the goal's
+ * checks, the engine input and `buildPlan`. The one place a generate and its preview start from, so
+ * that they cannot disagree. A draft that fails the checklist is returned, not thrown; the one
+ * outside read it makes is the climate of a never-filled cell (`ensureClimate`, 8 s at most, a cache
+ * and no plan state).
  */
-export async function generateEnginePlan(
+export async function draftEnginePlan(
   deps: Deps,
   args: {
     userId: string
     goalId: string
     today: string
     options?: EngineInput['options']
-    reason?: Extract<PlanRevisionReason, 'generate' | 'goal-switch'>
   },
-): Promise<PlanWithSessions> {
+) {
   const { prisma } = deps
   const { userId, today } = args
   const goal = await prisma.goal.findFirst({ where: { id: args.goalId, userId } })
@@ -314,12 +367,64 @@ export async function generateEnginePlan(
   // 10.5): a gut condition or an opt-out builds the plan without the block.
   const options = await withGutTrainingOption(prisma, userId, args.options ?? {})
   const input = await gatherEngineInput(deps, { ...args, options })
-  const draft = buildPlan(input)
+  return { goal, options, input, draft: buildPlan(input) }
+}
+
+/**
+ * Runs `buildPlan`, the checklist, persists plan, weeks, sessions and one revision: 'generate', or
+ * 'goal-switch' when Make active builds the plan for another goal. Nothing is written unless the
+ * plan passes the checklist, so a refusal leaves the goals and the current plan as they were.
+ */
+export async function generateEnginePlan(
+  deps: Deps,
+  args: {
+    userId: string
+    goalId: string
+    today: string
+    options?: EngineInput['options']
+    reason?: Extract<PlanRevisionReason, 'generate' | 'goal-switch'>
+    /** The hash of the preview this generate was confirmed from; `StaleGenerate` when it differs. */
+    expectHash?: string
+  },
+): Promise<PlanWithSessions> {
+  const { prisma } = deps
+  const { userId, today } = args
+  // Read before the draft, so a revision that lands during the compute is caught in the write.
+  const replaced =
+    args.expectHash === undefined
+      ? null
+      : await prisma.plan.findFirst({
+          where: { userId, status: 'active' },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true },
+        })
+  const head = replaced === null ? null : await headRevisionOf(prisma, replaced.id)
+  const { goal, options, input, draft } = await draftEnginePlan(deps, args)
   const blocked = failedChecklist(draft.checklist)
   if (blocked) throw blocked
+  if (
+    args.expectHash !== undefined &&
+    args.expectHash !==
+      generateHash({ goal, replaces: replaced?.id ?? null, head, today, options, draft })
+  ) {
+    throw new StaleGenerate()
+  }
 
   const created = await prisma.$transaction(
     async (tx) => {
+      if (args.expectHash !== undefined) {
+        const now = await tx.plan.findFirst({
+          where: { userId, status: 'active' },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true },
+        })
+        if (
+          (now?.id ?? null) !== (replaced?.id ?? null) ||
+          (now === null ? null : await headRevisionOf(tx, now.id)) !== head
+        ) {
+          throw new StaleGenerate()
+        }
+      }
       // The sessions of the plan being archived that are dated today or later hand their
       // externalIds to the paired sessions of the new plan (spec 4.1).
       const previous = await tx.planSession.findMany({

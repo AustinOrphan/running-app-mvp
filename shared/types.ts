@@ -1166,6 +1166,38 @@ export type PlanAdjustment =
   | { type: 'skip' }
   | { type: 'restore' }
 /**
+ * What `POST /api/plan/generate/preview` answers: the new plan a generate would build, read against
+ * the plan in force from the current week on, and what the new plan replaces. Nothing is written.
+ * The plan it replaces is archived by the generate, and `replaces.planId` is the one the restore
+ * offer (`POST /api/plan/archived/:id/restore`) brings back, so the undo of a generate is the
+ * restore of that plan. `hash` goes back as `expectHash` with the generate.
+ */
+export interface GeneratePreview {
+  goalId: string
+  goalName: string
+  summary: string
+  weeks: RebuildWeekRow[]
+  unchangedWeeks: number
+  /** The plan a generate archives; null when the runner has no plan. */
+  replaces: {
+    planId: string
+    goalName: string
+    sameGoal: boolean
+    weeks: number
+    /** Sessions of that plan already run and linked to an activity: they stay with the archived plan. */
+    runsLinked: number
+    /** Weeks from the current one on whose target the runner set by hand: not carried over. */
+    editedWeeks: number
+    /** Sessions from today on that the runner moved, shortened, swapped or skipped: not carried over. */
+    editedSessions: number
+  } | null
+  warnings: EngineWarning[]
+  blocked: boolean
+  reasons: UndoReason[]
+  hash: string
+  today: string
+}
+/**
  * The options of a plan that a rebuild from today can change, for the same goal (ADR 0007, addendum
  * 2026-12-02). Each key is absent when the runner leaves that option as the plan holds it. A rebuild
  * redraws the weeks from today on the plan in force: past weeks, the revision log, the position in
@@ -1182,7 +1214,7 @@ export interface RebuildSettings {
 }
 /** The options of `RebuildSettings`, by name. */
 export type RebuildOption = keyof RebuildSettings
-/** What a week reads as, for the before and after columns of a rebuild preview. */
+/** What a week reads as, for the before and after columns of a rebuild or a new-plan preview. */
 export interface RebuildWeekFigures {
   phase: string
   isRecovery: boolean
@@ -1195,7 +1227,7 @@ export interface RebuildWeekFigures {
   /** Whether the week is in the strength block (`strength-block`), whatever the sessions it asks for. */
   strengthBlock: boolean
 }
-/** One week of a rebuild preview; a side is null for a week the plan does not have on that side. */
+/** One week of a rebuild or a new-plan preview; a side is null for a week the plan does not have on that side. */
 export interface RebuildWeekRow {
   weekStart: string
   before: RebuildWeekFigures | null
