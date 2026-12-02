@@ -366,6 +366,22 @@ Ranked by weight for the first 100-mile build toward the goal race, then for bet
     the 14-day keep of owner edits; the explain weekly-decision query; unbounded lifetime Stats
     totals. The race plan models no late fade, so no end of the arrival range is ranked (#709); it
     waits on a pacing cohort, and the two papers it would rest on are not in the corpus.
+42. **A midweek re-plan of a plan run as planned re-spreads many sessions.** A rebuild from today also
+    brings in the data since the last update (ADR 0007, addendum 2026-12-02), so a real option change
+    on such a plan shows a diff most of which the option did not cause. Measured 2026-12-02 on the
+    matrix, on the Wednesday after four weeks run exactly as planned, an update with no option change
+    moves 0 to 3 sessions for 9 of 12 athletes, 12 of 31 for the post-marathon runner and 124 of 168
+    for the 100-mile runner on sparse history, with the weekly targets unchanged (minutes re-spread
+    over the days). The same drift is in the manual Update. The rebuild preview reports `fromData`
+    beside the weeks the options change, and unchanged settings short-circuit to a no-op. Open:
+    check whether a midweek re-plan of a plan run as planned should be close to unchanged, and why
+    those two athletes are not. `REBUILD_REPORT=1 npx vitest run tests/unit/engine/rebuild-in-place.test.ts
+--silent=false` prints the figures.
+43. **Rebuild from today has no sheet yet, and a goal-date change has no preview.** The server action
+    (`POST /api/plan/rebuild`, preview type `rebuild`) is built; the Plan page still offers
+    Regenerate for the same goal. Still to build: the rebuild sheet, a preview and an Undo for a new
+    plan for another goal, and the Previous plan row on the Plan page. A goal-date change re-plans
+    through `catchUpWeekFor` with no preview and was not changed.
 
 ## Environment notes
 
