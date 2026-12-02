@@ -361,6 +361,7 @@ describe('RevisionDiff', () => {
       'raise-to-match': 'Raised to match',
       'races-changed': 'Entered races changed',
       trim: 'Quality session shortened',
+      rebuild: 'Rebuilt from today',
     }
     for (const [reason, label] of Object.entries(labels)) {
       const { unmount } = renderWithProviders(

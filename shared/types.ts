@@ -939,6 +939,7 @@ export type PlanRevisionReason =
   | 'raise-to-match'
   | 'races-changed'
   | 'trim'
+  | 'rebuild'
 export interface PlanRevision {
   id: string
   planId: string
@@ -1165,12 +1166,73 @@ export type PlanAdjustment =
   | { type: 'skip' }
   | { type: 'restore' }
 /**
+ * The options of a plan that a rebuild from today can change, for the same goal (ADR 0007, addendum
+ * 2026-12-02). Each key is absent when the runner leaves that option as the plan holds it. A rebuild
+ * redraws the weeks from today on the plan in force: past weeks, the revision log, the position in
+ * the strength block and in the recovery cycle all stay. `recoveryCycle: 'auto'` hands the cycle
+ * back to the plan, and `tidModel: 'pyramidal'` is the plan's own model (the key is then dropped).
+ * The goal and its date are not here: they belong to the goal, and a goal write re-plans itself.
+ */
+export interface RebuildSettings {
+  strengthSessions?: 0 | 1 | 2
+  recoveryCycle?: RecoveryCycle | 'auto'
+  tidModel?: 'pyramidal' | 'polarized'
+  loadAppetite?: LoadAppetite
+  method?: PresetId
+}
+/** The options of `RebuildSettings`, by name. */
+export type RebuildOption = keyof RebuildSettings
+/** What a week reads as, for the before and after columns of a rebuild preview. */
+export interface RebuildWeekFigures {
+  phase: string
+  isRecovery: boolean
+  /** The week's running minutes, as the plan states them. */
+  targetRunMin: number
+  longRunMin: number
+  runDays: number
+  qualitySessions: number
+  strengthSessions: number
+  /** Whether the week is in the strength block (`strength-block`), whatever the sessions it asks for. */
+  strengthBlock: boolean
+}
+/** One week of a rebuild preview; a side is null for a week the plan does not have on that side. */
+export interface RebuildWeekRow {
+  weekStart: string
+  before: RebuildWeekFigures | null
+  after: RebuildWeekFigures | null
+}
+/**
+ * What a rebuild preview adds to the diff: which options differ from the plan's, the weeks that
+ * change from the current one on (the unchanged weeks only counted), and how much of the diff
+ * would also be written by an update from the latest data with no option changed (`fromData`), so
+ * the runner can tell the effect of the options from the effect of runs since the last update.
+ * `noop` is true when no option differs: nothing would be written.
+ */
+export interface RebuildFacts {
+  changed: RebuildOption[]
+  noop: boolean
+  weeks: RebuildWeekRow[]
+  unchangedWeeks: number
+  /**
+   * The weeks whose own target (a hand edit or a review's) the write takes back as the plan's own
+   * because a rule sets the week's figure under the new settings, a recovery week moved onto it
+   * say. An undo gives the target back. Empty when every such target is kept.
+   */
+  releasedTargets: Array<{ weekStart: string; askedMin: number; nowMin: number }>
+  fromData: { sessions: number; weeks: number } | null
+}
+/** The answer to `POST /api/plan/rebuild`: the revision it wrote, or null when no option differed. */
+export interface RebuildResult {
+  revision: PlanRevisionView | null
+}
+/**
  * What `POST /api/plan/preview` takes and `computeAction` builds (design 4.2). A discriminated
  * union on `type`: phase 3a adds adjust (E5-6) and the rest-window actions (E5-5) to it, each with
  * its own commit route and the same preview.
  */
 export type PlanAction =
   | { type: 'replan' }
+  | { type: 'rebuild'; settings: RebuildSettings }
   | { type: 'undo'; revisionId: string }
   | { type: 'adjust'; sessionId: string; adjustment: PlanAdjustment }
   | ({ type: 'disruption-create' } & DisruptionInput)
@@ -1258,6 +1320,8 @@ export interface PlanPreview {
   hash: string
   /** The local day the preview was built for. */
   today: string
+  /** The week-by-week reading of a rebuild from today; absent for every other action. */
+  rebuild?: RebuildFacts
 }
 /** The answer to an undo: the revision it wrote and the revision it reverted, as they now stand. */
 export interface UndoResult {
@@ -1336,6 +1400,14 @@ export interface PlanWithSessions extends PlanWithWeeks {
    * starts from it.
    */
   strengthSessions: 0 | 1 | 2 | null
+  /**
+   * The strength sessions a week of the block asks for as the plan reads them now: the runner's
+   * choice, else the default of the goal and the profile (`requestedStrength`). Absent on a copy
+   * kept before the field and for a version-1 plan; the rebuild sheet starts from it.
+   */
+  strengthSessionsInUse?: number
+  /** The intensity model the plan holds (`options.tidModel`); absent means the plan's own. */
+  tidModel?: 'pyramidal' | 'polarized'
 }
 /** The `details` of the 409 that `POST /api/goals/:id/activate` answers while a plan follows another goal. */
 export interface ActivateRequiresPlan {

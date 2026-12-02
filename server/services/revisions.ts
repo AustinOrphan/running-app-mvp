@@ -98,11 +98,30 @@ function isRowSets(value: unknown): boolean {
  */
 function readSetting(value: unknown): UndoPayload['setting'] {
   if (typeof value !== 'object' || value === null) return undefined
-  const { loadAppetite, method } = value as {
+  const { loadAppetite, method, strengthSessions, recoveryCycle, tidModel } = value as {
     loadAppetite?: { before?: unknown; after?: unknown }
     method?: { before?: unknown; after?: unknown }
+    strengthSessions?: { before?: unknown; after?: unknown }
+    recoveryCycle?: { before?: unknown; after?: unknown }
+    tidModel?: { before?: unknown; after?: unknown }
   }
   const setting: NonNullable<UndoPayload['setting']> = {}
+  const isStrength = (v: unknown): v is 0 | 1 | 2 => v === 0 || v === 1 || v === 2
+  const isCycle = (v: unknown): v is '3:1' | '2:1' | null =>
+    v === null || v === '3:1' || v === '2:1'
+  const isTid = (v: unknown): v is 'polarized' | null => v === null || v === 'polarized'
+  if (
+    isStrength(strengthSessions?.after) &&
+    (strengthSessions.before === null || isStrength(strengthSessions.before))
+  ) {
+    setting.strengthSessions = { before: strengthSessions.before, after: strengthSessions.after }
+  }
+  if (isCycle(recoveryCycle?.after) && isCycle(recoveryCycle.before)) {
+    setting.recoveryCycle = { before: recoveryCycle.before, after: recoveryCycle.after }
+  }
+  if (isTid(tidModel?.after) && isTid(tidModel.before)) {
+    setting.tidModel = { before: tidModel.before, after: tidModel.after }
+  }
   if (
     isLoadAppetite(loadAppetite?.after) &&
     (loadAppetite.before === null || isLoadAppetite(loadAppetite.before))
@@ -112,7 +131,7 @@ function readSetting(value: unknown): UndoPayload['setting'] {
   if (isPresetId(method?.after) && (method.before === null || isPresetId(method.before))) {
     setting.method = { before: method.before, after: method.after }
   }
-  return setting.loadAppetite === undefined && setting.method === undefined ? undefined : setting
+  return Object.keys(setting).length === 0 ? undefined : setting
 }
 
 /** The stored undo payload, or null when there is none or it cannot be read (nothing to restore). */
@@ -156,7 +175,23 @@ export function optionsRestored(
 ): string {
   const load =
     setting.loadAppetite === undefined ? text : optionsWithSetting(text, setting.loadAppetite)
-  return setting.method === undefined ? (load ?? '{}') : optionsWithMethod(load, setting.method)
+  const method = setting.method === undefined ? load : optionsWithMethod(load, setting.method)
+  // the options a rebuild from today changed: the value before the revision, or none when the plan
+  // stored none (the plan then reads its own default again)
+  const options: Record<string, unknown> = { ...parsePlanOptions(method) }
+  if (setting.strengthSessions !== undefined) {
+    if (setting.strengthSessions.before === null) delete options.strengthSessions
+    else options.strengthSessions = setting.strengthSessions.before
+  }
+  if (setting.recoveryCycle !== undefined) {
+    if (setting.recoveryCycle.before === null) delete options.recoveryCycle
+    else options.recoveryCycle = setting.recoveryCycle.before
+  }
+  if (setting.tidModel !== undefined) {
+    if (setting.tidModel.before === null) delete options.tidModel
+    else options.tidModel = setting.tidModel.before
+  }
+  return JSON.stringify(options)
 }
 
 /** A revision read once: its payload, its diff and the safety rules it cites. */
@@ -344,7 +379,15 @@ export function scopeUndo(
       (payload.setting.loadAppetite === undefined ||
         (held.loadAppetite ?? 'steady') === payload.setting.loadAppetite.after) &&
       (payload.setting.method === undefined ||
-        (held.method ?? 'default') === payload.setting.method.after)
+        (held.method ?? 'default') === payload.setting.method.after) &&
+      (payload.setting.strengthSessions === undefined ||
+        held.strengthSessions === payload.setting.strengthSessions.after) &&
+      (payload.setting.recoveryCycle === undefined ||
+        (held.recoveryCycle === '2:1' || held.recoveryCycle === '3:1'
+          ? held.recoveryCycle
+          : null) === payload.setting.recoveryCycle.after) &&
+      (payload.setting.tidModel === undefined ||
+        (held.tidModel === 'polarized' ? 'polarized' : null) === payload.setting.tidModel.after)
     rows.push({
       kind: 'setting',
       id: args.planId,

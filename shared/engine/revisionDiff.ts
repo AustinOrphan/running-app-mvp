@@ -110,6 +110,7 @@ export function attributionContext(diff: PlanDiff, facts: RevisionFacts): Attrib
     byRunner:
       facts.reason === 'undo' ||
       facts.reason === 'method-change' ||
+      facts.reason === 'rebuild' ||
       facts.reason === 'raise-to-match' ||
       facts.reason === 'races-changed' ||
       (facts.reason === 'owner' &&

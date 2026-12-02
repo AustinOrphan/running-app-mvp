@@ -16,7 +16,7 @@ import { RUN_CAP_MAX_MIN } from '../engine/disruption.ts'
 import { positionStep, type LoadPosition } from '../engine/loadSetting.ts'
 import type { MethodReason } from '../engine/methods.ts'
 import { P } from '../engine/params/index.ts'
-import type { PresetId, Quantity } from '../engine/types.ts'
+import type { PresetId, Quantity, RecoveryCycle } from '../engine/types.ts'
 import type { SafetyRule, UndoFinding } from '../engine/undoGuard.ts'
 import type { ZoneBoundary } from '../engine/zoneChange.ts'
 import type { ActivityType, DisruptionReason, TargetDiffLine, UndoReason, Units } from '../types.ts'
@@ -682,6 +682,28 @@ export const REVISION_TEMPLATES = {
   'revision.stale-preview': tpl(
     'This preview is out of date. Review the new one before applying it.',
   ),
+
+  // The summary of a rebuild from today (ADR 0007, addendum 2026-12-02): one sentence for each option
+  // changed, then the count of week-level changes. A change of load or shape uses its own sentences.
+  'revision.rebuild.strength': tpl(
+    'Strength sessions set to {n} a week from today; the strength block keeps its place.',
+    { n: 'count' },
+  ),
+  'revision.rebuild.strength-off': tpl(
+    'Strength sessions turned off from today; the strength block keeps its place.',
+  ),
+  'revision.rebuild.cycle': tpl(
+    'A recovery week after {work} building weeks; the weeks already run stay as they were.',
+    { work: 'count' },
+  ),
+  'revision.rebuild.cycle-auto': tpl('The plan chooses the recovery cycle again.'),
+  'revision.rebuild.tid-polarized': tpl(
+    'The final weeks before the race use the polarized intensity model.',
+  ),
+  'revision.rebuild.tid-pyramidal': tpl(
+    "The final weeks before the race use the plan's own intensity model.",
+  ),
+  'revision.rebuild.nothing': tpl("These settings are already the plan's; nothing to rebuild."),
 } satisfies Record<string, Template>
 
 /** No slot of the revision templates depends on the units, so any units give the same text. */
@@ -790,6 +812,62 @@ export function methodChangeSummary(line: MethodChangeLine): string {
   }
   if (line.held) parts.push(render(t['revision.method.held-week'], {}, STORED_UNITS))
   return parts.join(' ')
+}
+
+/** The options of a rebuild from today that read as a sentence of their own, as asked. */
+export interface RebuildLines {
+  strengthSessions?: number
+  /** A cycle, or null for the plan deciding it again. */
+  recoveryCycle?: RecoveryCycle | null
+  /** `polarized`, or null for the plan's own model. */
+  tidModel?: 'polarized' | null
+}
+
+/** One sentence for each option of a rebuild that changed, in the order of the form. */
+export function rebuildLines(lines: RebuildLines): string[] {
+  const t = REVISION_TEMPLATES
+  const out: string[] = []
+  if (lines.strengthSessions !== undefined) {
+    out.push(
+      lines.strengthSessions === 0
+        ? render(t['revision.rebuild.strength-off'], {}, STORED_UNITS)
+        : render(
+            t['revision.rebuild.strength'],
+            { n: count(lines.strengthSessions) },
+            STORED_UNITS,
+          ),
+    )
+  }
+  if (lines.recoveryCycle !== undefined) {
+    out.push(
+      lines.recoveryCycle === null
+        ? render(t['revision.rebuild.cycle-auto'], {}, STORED_UNITS)
+        : render(
+            t['revision.rebuild.cycle'],
+            { work: count(lines.recoveryCycle === '2:1' ? 2 : 3) },
+            STORED_UNITS,
+          ),
+    )
+  }
+  if (lines.tidModel !== undefined) {
+    out.push(
+      render(
+        t[
+          lines.tidModel === null
+            ? 'revision.rebuild.tid-pyramidal'
+            : 'revision.rebuild.tid-polarized'
+        ],
+        {},
+        STORED_UNITS,
+      ),
+    )
+  }
+  return out
+}
+
+/** What a rebuild says when no option differs from the plan's. */
+export function rebuildNothingSummary(): string {
+  return render(REVISION_TEMPLATES['revision.rebuild.nothing'], {}, STORED_UNITS)
 }
 
 /** The first week a raise to match recent weeks lifts: its figure before and after [rule E7]. */

@@ -114,6 +114,7 @@ describe('reason labels and the New marker', () => {
     'raise-to-match': 'Raised to match',
     'races-changed': 'Entered races changed',
     trim: 'Quality session shortened',
+    rebuild: 'Rebuilt from today',
   }
 
   it.each(Object.entries(LABELS))('labels %s as "%s"', (reason, label) => {

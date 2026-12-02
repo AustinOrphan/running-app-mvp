@@ -13,8 +13,14 @@
 // code (`disruptions.ts`). An owner edit of one session (move, swap, shorten, skip, restore) is an
 // `adjust` action: its guards are part of the preview and a blocking one refuses the commit.
 import { createHash } from 'node:crypto'
-import { changesSummary, stalePreviewMessage } from '../../shared/copy/revision.ts'
-import { diffPlans } from '../../shared/engine/diff.ts'
+import {
+  changesSummary,
+  rebuildNothingSummary,
+  stalePreviewMessage,
+} from '../../shared/copy/revision.ts'
+import { mondayOf } from '../../shared/dates.ts'
+import { diffPlans, isVisibleLine } from '../../shared/engine/diff.ts'
+import { plannedMinOf } from '../../shared/engine/limits.ts'
 import type { EngineWarning, LoadAppetite, PresetId } from '../../shared/engine/types.ts'
 import type {
   AdjustResult,
@@ -29,6 +35,11 @@ import type {
   PlanRevisionView,
   PlanSession,
   RaiseResult,
+  RebuildFacts,
+  RebuildResult,
+  RebuildSettings,
+  RebuildWeekFigures,
+  RebuildWeekRow,
   RunMinutes,
   UndoReason,
   UndoResult,
@@ -36,7 +47,7 @@ import type {
 import type { Deps } from '../app.ts'
 import type { PlanSession as PlanSessionRow, PlanWeek as PlanWeekRow } from '../db.ts'
 import { conflict, HttpError } from '../errors.ts'
-import { parsePlanOptions, toPlanSession } from '../serialize.ts'
+import { parsePlanOptions, toPlanSession, toPlanWeek } from '../serialize.ts'
 import { applyAdjust, planAdjust, StaleAdjust, type PlannedAdjust } from './adjust.ts'
 import {
   isDisruptionAction,
@@ -52,6 +63,7 @@ import {
   applyReplan,
   computeReplan,
   headRevisionOf,
+  planWeekWrites,
   recordPlanWrite,
   StaleWrite,
   type ReplanResult,
@@ -93,6 +105,14 @@ export interface ComputedReplan extends ComputedBase {
   action: { type: 'replan' }
   work: { type: 'replan'; result: ReplanResult }
 }
+export interface ComputedRebuild extends ComputedBase {
+  action: { type: 'rebuild'; settings: RebuildSettings }
+  /** No option differs from the plan's: nothing would be written. */
+  noop: boolean
+  /** The week-by-week reading the preview carries; null on the commit path, which does not show it. */
+  rebuild: RebuildFacts | null
+  work: { type: 'rebuild'; result: ReplanResult }
+}
 export interface ComputedUndo extends ComputedBase {
   action: { type: 'undo'; revisionId: string }
   work: { type: 'undo'; plan: UndoPlan }
@@ -105,7 +125,8 @@ export interface ComputedDisruption extends ComputedBase {
   action: DisruptionAction
   work: { type: 'disruption'; planned: WindowPlanned }
 }
-export type ComputedAction = ComputedReplan | ComputedUndo | ComputedAdjust | ComputedDisruption
+export type ComputedAction =
+  ComputedReplan | ComputedRebuild | ComputedUndo | ComputedAdjust | ComputedDisruption
 
 /** True when a guard refuses the action. */
 const blocks = (guards: readonly PlanGuardView[]): boolean =>
@@ -123,6 +144,8 @@ function previewHash(parts: {
   diff: PlanDiff
   headRevisionId: string | null
   today: string
+  /** What else the action is made of: a rebuild's settings (absent keys leave other hashes as they were). */
+  settings?: RebuildSettings
 }): string {
   return createHash('sha256').update(canonicalJson(parts)).digest('hex')
 }
@@ -136,6 +159,16 @@ export async function computeAction(
   deps: Deps,
   args: { userId: string; action: { type: 'replan' }; today: string },
 ): Promise<ComputedReplan>
+export async function computeAction(
+  deps: Deps,
+  args: {
+    userId: string
+    action: { type: 'rebuild'; settings: RebuildSettings }
+    today: string
+    /** False on the commit path: the week table and `fromData` are shown, never hashed or written. */
+    withFacts?: boolean
+  },
+): Promise<ComputedRebuild>
 export async function computeAction(
   deps: Deps,
   args: { userId: string; action: { type: 'undo'; revisionId: string }; today: string },
@@ -158,7 +191,7 @@ export async function computeAction(
 ): Promise<ComputedAction>
 export async function computeAction(
   deps: Deps,
-  args: { userId: string; action: PlanAction; today: string },
+  args: { userId: string; action: PlanAction; today: string; withFacts?: boolean },
 ): Promise<ComputedAction> {
   const { userId, today, action } = args
   if (action.type === 'adjust') {
@@ -208,6 +241,43 @@ export async function computeAction(
       work: { type: 'replan', result },
     }
   }
+  if (action.type === 'rebuild') {
+    // The newest revision is read first (`computeReplan` does), as for a re-plan. An option that
+    // already holds the value asked for is no change; with none, nothing would be written and the
+    // preview says so with an empty diff.
+    const result = await computeReplan(deps, {
+      userId,
+      reason: 'rebuild',
+      today,
+      rebuild: action.settings,
+    })
+    const noop = result.rebuilt === null || result.rebuilt.length === 0
+    const blocked = noop ? null : failedChecklist(result.draft.checklist)
+    const diff = noop ? emptyDiff() : result.diff
+    return {
+      action,
+      userId,
+      planId: result.planId,
+      today,
+      headRevisionId: result.headRevisionId,
+      summary: noop ? rebuildNothingSummary() : result.summary,
+      diff,
+      runMin: noop ? null : result.runMin,
+      warnings: noop ? [] : result.draft.warnings,
+      reasons: blocked ? [{ code: 'checklist', message: blocked.message }] : [],
+      guards: [],
+      hash: previewHash({
+        diff,
+        headRevisionId: result.headRevisionId,
+        today,
+        settings: action.settings,
+      }),
+      noop,
+      rebuild:
+        args.withFacts === false ? null : await rebuildFacts(deps, { userId, today, result, noop }),
+      work: { type: 'rebuild', result },
+    }
+  }
   if (isDisruptionAction(action)) {
     const planned = await planWindowAction(deps, { userId, action, today })
     const { result } = planned
@@ -247,12 +317,129 @@ export async function computeAction(
   }
 }
 
+/** The diff of a write that changes nothing. */
+const emptyDiff = (): PlanDiff =>
+  diffPlans({
+    sessions: { created: [], deleted: [], updated: [] },
+    weeks: { created: [], deleted: [], updated: [] },
+  })
+
+type WeekLike = {
+  weekStart: string
+  phase: string
+  isRecovery: boolean
+  targetRunMin: number
+  longRunMin: number
+  runDays: number
+  qualitySessions: number
+  strengthSessions: number
+  flags: string[]
+}
+
+const figuresOf = (week: WeekLike): RebuildWeekFigures => ({
+  phase: week.phase,
+  isRecovery: week.isRecovery,
+  targetRunMin: plannedMinOf(week),
+  longRunMin: week.longRunMin,
+  runDays: week.runDays,
+  qualitySessions: week.qualitySessions,
+  strengthSessions: week.strengthSessions,
+  strengthBlock: week.flags.includes('strength-block'),
+})
+
+/**
+ * The weeks from the current one whose figures differ between two plans, a side null for a week the
+ * plan does not have; the others are only counted. Shared by the rebuild preview and the preview of
+ * a new plan, so that both read a week the same way.
+ */
+export function compareWeeks(
+  before: readonly WeekLike[],
+  after: readonly WeekLike[],
+  today: string,
+): { weeks: RebuildWeekRow[]; unchangedWeeks: number } {
+  const monday = mondayOf(today)
+  const figures = (list: readonly WeekLike[]) =>
+    new Map(
+      list
+        .filter((week) => week.weekStart >= monday)
+        .map((week) => [week.weekStart, figuresOf(week)] as const),
+    )
+  const was = figures(before)
+  const now = figures(after)
+  const weeks: RebuildWeekRow[] = []
+  let unchangedWeeks = 0
+  for (const weekStart of [...new Set([...was.keys(), ...now.keys()])].sort()) {
+    const a = was.get(weekStart) ?? null
+    const b = now.get(weekStart) ?? null
+    if (JSON.stringify(a) === JSON.stringify(b)) unchangedWeeks += 1
+    else weeks.push({ weekStart, before: a, after: b })
+  }
+  return { weeks, unchangedWeeks }
+}
+
+/**
+ * The week-by-week reading of a rebuild: the weeks from the current one whose figures differ before
+ * and after (the others only counted), which options differ from the plan's, and how much an update
+ * from the latest data alone would change, so that the effect of the options reads apart from the
+ * effect of runs since the last update. Reads only. A rebuild with no option to change has no weeks.
+ */
+async function rebuildFacts(
+  deps: Deps,
+  args: { userId: string; today: string; result: ReplanResult; noop: boolean },
+): Promise<RebuildFacts> {
+  const { result, today } = args
+  if (args.noop) {
+    return {
+      changed: [],
+      noop: true,
+      weeks: [],
+      unchangedWeeks: 0,
+      releasedTargets: [],
+      fromData: null,
+    }
+  }
+  const rows = await deps.prisma.planWeek.findMany({ where: { planId: result.planId } })
+  const { weeks, unchangedWeeks } = compareWeeks(rows.map(toPlanWeek), result.draft.weeks, today)
+  // The weeks whose target the runner set (or a review did) and that the write takes back as the
+  // plan's own, because a rule sets the week's figure under the new settings: the same pairing as
+  // the write (`planWeekWrites`), so what is listed is what is written.
+  const releasedTargets = planWeekWrites(rows, {
+    today,
+    weeks: result.draft.weeks,
+    limits: result.targetLimits,
+  })
+    .updated.filter(
+      ({ before, data }) =>
+        (before.targetSource === 'override' || before.targetSource === 'review') &&
+        data.targetSource !== before.targetSource,
+    )
+    .map(({ before, data }) => ({
+      weekStart: before.weekStart,
+      askedMin: before.targetRunMin,
+      nowMin: data.targetRunMin,
+    }))
+  // The same re-plan with no option changed: the part of the diff that the data alone writes.
+  const plain = await computeReplan(deps, { userId: args.userId, reason: 'owner', today })
+  return {
+    changed: result.rebuilt ?? [],
+    noop: false,
+    weeks,
+    unchangedWeeks,
+    releasedTargets,
+    fromData: {
+      sessions: plain.diff.sessions.filter(isVisibleLine).length,
+      weeks: plain.diff.weeks.length,
+    },
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Preview
 // ---------------------------------------------------------------------------------------------
 
 export function toPreview(computed: ComputedAction): PlanPreview {
   return {
+    ...('rebuild' in computed && computed.rebuild !== null ? { rebuild: computed.rebuild } : {}),
     action: computed.action,
     diff: computed.diff,
     runMin: computed.runMin,
@@ -394,6 +581,45 @@ export async function commitMethod(
       if (!(error instanceof StaleWrite)) throw error
       if (attempt >= 2) throw conflict(stalePreviewMessage())
     }
+  }
+}
+
+/**
+ * Rebuilds the weeks from today with new settings, for the same goal, as one revision (reason
+ * `rebuild`) whose undo puts every option it changed back (ADR 0007, addendum 2026-12-02). The
+ * preview is `computeAction` with `{ type: 'rebuild', settings }`; this commits the same result.
+ * 409 `stale-preview` (with the new preview) when `expectHash` no longer matches or another revision
+ * lands while it is written; 422 with the checklist when the plan the settings give does not pass it
+ * (nothing is written). With no option differing from the plan's nothing is written and the answer
+ * has no revision. Past weeks, the revision log, the position in the strength block and in the
+ * recovery cycle, the weekly decisions and the rest windows are the stored plan's, as in any re-plan.
+ */
+export async function commitRebuild(
+  deps: Deps,
+  args: {
+    userId: string
+    settings: RebuildSettings
+    today: string
+    tz: string
+    expectHash?: string
+  },
+): Promise<RebuildResult> {
+  const { userId, today, tz } = args
+  const action = { type: 'rebuild', settings: args.settings } as const
+  // The week table and `fromData` are for the preview; the hash does not cover them, so the commit
+  // skips the second re-plan that `fromData` costs.
+  const computed = await computeAction(deps, { userId, action, today, withFacts: false })
+  if (args.expectHash !== undefined && args.expectHash !== computed.hash) {
+    // the refusal carries the new preview, which the sheet swaps in, so it is read in full
+    throw stalePreview(await computeAction(deps, { userId, action, today }))
+  }
+  if (computed.noop) return { revision: null }
+  try {
+    const written = await applyReplan(deps, computed.work.result, { checkHead: true })
+    return { revision: await viewRevision(deps, { userId, revisionId: written.id, today, tz }) }
+  } catch (error) {
+    if (!(error instanceof StaleWrite)) throw error
+    throw stalePreview(await computeAction(deps, { userId, action, today }))
   }
 }
 
