@@ -24,7 +24,7 @@ import type {
 import { buildZones } from '../../shared/engine/zones.ts'
 import type { Activity, PlanSession } from '../../shared/types.ts'
 import type { Deps } from '../app.ts'
-import type { PlanSession as PlanSessionRow } from '../db.ts'
+import type { PlanSession as PlanSessionRow, PrismaClient } from '../db.ts'
 import { notFound } from '../errors.ts'
 import { createLogger } from '../logger.ts'
 import { isTrimmed, toActivity, toPlanSession } from '../serialize.ts'
@@ -359,8 +359,12 @@ function stillFits(row: PlanSessionRow, activity: Activity): boolean {
 }
 
 /** Clears a link and the assessment resting on it; a finished session goes back to planned. */
-async function unlink(deps: Deps, userId: string, row: PlanSessionRow): Promise<void> {
-  await deps.prisma.planSession.update({
+async function unlink(
+  db: Pick<PrismaClient, 'planSession'>,
+  userId: string,
+  row: PlanSessionRow,
+): Promise<void> {
+  await db.planSession.update({
     where: { id: row.id, plan: { userId } },
     data: {
       activityId: null,
@@ -401,7 +405,7 @@ async function matchActivity(
       await assessLinked(deps, { userId: args.userId, sessionId: linked.id, today })
       return []
     }
-    await unlink(deps, args.userId, linked)
+    await unlink(prisma, args.userId, linked)
     freed = linked.date
   }
   const plan = await activePlan(deps, args.userId)
@@ -487,6 +491,69 @@ export async function assessSessionsQuietly(
       createLogger(deps.config).warn({ err: error }, 'assessing a moved session failed')
     }
   }
+}
+
+/**
+ * Hands the runs of the plan a restore archived to the plan it brought back. An activity fulfils
+ * one session in all, and the matcher skips one linked to a plan that is archived, so without this
+ * the restored plan would read the days run since it was archived as not run. In one transaction
+ * every session of `fromPlanIds` whose activity is dated `since` or later is unlinked (`unlink`:
+ * the refusals and every other field stay), and a run the runner linked by hand goes to the
+ * restored plan's free session of the same date and kind. The other runs, and an owner link with
+ * no such session, go through `matchAndAssess` on the restored plan, which also assesses the
+ * carried links.
+ */
+export async function rehomeRuns(
+  deps: Deps,
+  args: {
+    userId: string
+    fromPlanIds: readonly string[]
+    to: { planId: string; goalId: string }
+    since: string
+    today: string
+  },
+): Promise<void> {
+  const { prisma } = deps
+  const { userId } = args
+  if (args.fromPlanIds.length === 0) return
+  const moved = await prisma.$transaction(
+    async (tx) => {
+      const rows = await tx.planSession.findMany({
+        where: {
+          plan: { id: { in: [...args.fromPlanIds] }, userId },
+          activity: { is: { userId, date: { gte: args.since } } },
+        },
+      })
+      for (const row of rows) {
+        await unlink(tx, userId, row)
+        if (row.linkSource !== 'owner' || row.activityId === null) continue
+        const paired = await tx.planSession.findFirst({
+          where: {
+            planId: args.to.planId,
+            date: row.date,
+            kind: row.kind,
+            activityId: null,
+          },
+          orderBy: { order: 'asc' },
+        })
+        if (paired === null) continue
+        await tx.planSession.update({
+          where: { id: paired.id, plan: { userId } },
+          data: { activityId: row.activityId, linkSource: 'owner' },
+        })
+      }
+      return rows.flatMap((row) => (row.activityId === null ? [] : [row.activityId]))
+    },
+    { timeout: WRITE_TIMEOUT_MS },
+  )
+  if (moved.length === 0) return
+  const ids = new Set(moved)
+  const assessed = await matchAndAssess(
+    deps,
+    { userId, planId: args.to.planId, goalId: args.to.goalId, today: args.today },
+    (a) => ids.has(a.id),
+  )
+  await refreshInsightsQuietly(deps, { userId, activityIds: assessed, today: args.today })
 }
 
 /**

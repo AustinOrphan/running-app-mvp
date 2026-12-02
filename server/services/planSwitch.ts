@@ -8,6 +8,7 @@ import {
   type RestoreBlock,
 } from '../../shared/copy/goals.ts'
 import { planRestoredSummary } from '../../shared/copy/revision.ts'
+import { isoDateInZone } from '../../shared/dates.ts'
 import type {
   ActivateRequiresPlan,
   ArchivedPlanView,
@@ -17,6 +18,7 @@ import type {
 import type { Deps } from '../app.ts'
 import { conflict, HttpError, notFound } from '../errors.ts'
 import { parsePlanOptions, toGoal } from '../serialize.ts'
+import { rehomeRuns } from './execution.ts'
 import { generateEnginePlan } from './planEngine.ts'
 import { recordPlanWrite, replanActivePlan } from './replan.ts'
 
@@ -121,17 +123,18 @@ export async function listArchivedPlans(
  * Brings an archived plan back as the active plan. In one transaction the current plan is
  * archived, the restored plan and its goal are made active and an `owner` revision "Plan restored."
  * is written; the rows of the restored plan are not touched, so every id and `externalId` is kept.
- * Then the plan is re-planned once from today (sessions are paired by `pairSessions`, so the ids
+ * The runs linked to the plan just archived and dated on or after the day the restored plan was
+ * archived are handed to the restored plan (`rehomeRuns`). Then the plan is re-planned once from today (sessions are paired by `pairSessions`, so the ids
  * stay). A re-plan that the quality checklist blocks leaves the plan restored as it was and says so
  * in `replanned: false` and `message`. A plan whose goal is finished or dropped, whose race date
  * has passed or that an older generator made is refused with 409.
  */
 export async function restoreArchivedPlan(
   deps: Deps,
-  args: { userId: string; planId: string; today: string },
+  args: { userId: string; planId: string; today: string; tz: string },
 ): Promise<RestorePlanResult> {
   const { prisma } = deps
-  const { userId, today } = args
+  const { userId, today, tz } = args
   const plan = await prisma.plan.findFirst({
     where: { id: args.planId, userId },
     include: { goal: { select: { status: true, targetDate: true } } },
@@ -141,7 +144,12 @@ export async function restoreArchivedPlan(
   const block = restoreBlock(plan, plan.goal, today)
   if (block !== null) throw conflict(restoreBlockText(block))
 
+  // The plans this restore archives, to hand back the runs linked to them below.
+  let replaced: string[] = []
   await prisma.$transaction(async (tx) => {
+    replaced = (
+      await tx.plan.findMany({ where: { userId, status: 'active' }, select: { id: true } })
+    ).map((row) => row.id)
     await tx.plan.updateMany({ where: { userId, status: 'active' }, data: { status: 'archived' } })
     await tx.plan.update({ where: { id: plan.id, userId }, data: { status: 'active' } })
     // The restored plan's goal drives the countdown, so exactly that goal is active.
@@ -157,6 +165,17 @@ export async function restoreArchivedPlan(
       diff: null,
       undo: null,
     })
+  })
+
+  // A run is linked to one session in all, and the matcher skips one linked to an archived plan, so
+  // the runs done on the plan just archived since the restored plan was archived (its `updatedAt`,
+  // read before the transaction) move to the restored plan before the re-plan reads its executions.
+  await rehomeRuns(deps, {
+    userId,
+    fromPlanIds: replaced,
+    to: { planId: plan.id, goalId: plan.goalId },
+    since: isoDateInZone(plan.updatedAt, tz),
+    today,
   })
 
   const restored = { planId: plan.id, goalId: plan.goalId }
