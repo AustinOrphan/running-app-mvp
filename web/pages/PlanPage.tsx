@@ -60,6 +60,7 @@ import {
   LoadSettingSheet,
   NotFullSheet,
   PlanShapeSheet,
+  RebuildSheet,
   ReplanSheet,
 } from '../components/lazySheets.tsx'
 import {
@@ -104,6 +105,7 @@ import {
   planShapeWhyRules,
 } from '../../shared/copy/method.ts'
 import { overshootNote, plannedBaselineLine } from '../../shared/copy/overshoot.ts'
+import { rebuildText } from '../../shared/copy/rebuild.ts'
 import { newMarker } from '../../shared/copy/revisionView.ts'
 import { sessionStatusLabel } from '../../shared/copy/sessionStatus.ts'
 import { fileRefusalSentence, weekLinkLabel } from '../../shared/copy/workouts.ts'
@@ -304,8 +306,8 @@ function GenerateForm({
         onChange={setCycle}
       />
       <Segmented<'0' | '1' | '2'>
-        label="Strength sessions a week"
-        hint="Two during the strength block, then one to maintain; never on a key run day."
+        label={rebuildText('rebuild.field.strength')}
+        hint={rebuildText('rebuild.field.strength-hint')}
         options={STRENGTH_OPTIONS}
         value={strength}
         onChange={setStrength}
@@ -314,8 +316,8 @@ function GenerateForm({
       <PlanShapeField rows={shapeRows} value={shape} onChange={setMethod} held={held} />
       {shortGoal ? (
         <Segmented<'off' | 'on'>
-          label="Polarized specific phase"
-          hint="For 5 to 10 km goals: harder hard days and easier easy days in the final weeks. Off unless wanted."
+          label={rebuildText('rebuild.field.polarized')}
+          hint={rebuildText('rebuild.field.polarized-hint')}
           options={POLARIZED_OPTIONS}
           value={polarized}
           onChange={setPolarized}
@@ -813,21 +815,15 @@ function LoadPanel({ load }: { load: LoadPosition }) {
   )
 }
 
-/** The two actions on the whole plan, as quiet buttons: update it from the latest data, build it again. */
-function PlanWideActions({
-  onUpdate,
-  onRegenerate,
-}: {
-  onUpdate: () => void
-  onRegenerate: () => void
-}) {
+/** The two actions on the whole plan, as quiet buttons: update it from the latest data, rebuild it from today. */
+function PlanWideActions({ onUpdate, onRebuild }: { onUpdate: () => void; onRebuild: () => void }) {
   return (
     <>
       <Button variant="quiet" onClick={onUpdate}>
         Update plan from latest data
       </Button>
-      <Button variant="quiet" onClick={onRegenerate}>
-        Regenerate plan
+      <Button variant="quiet" onClick={onRebuild}>
+        {rebuildText('rebuild.title')}
       </Button>
     </>
   )
@@ -849,7 +845,7 @@ function ShapePanel({
   held,
   onWhy,
   onUpdate,
-  onRegenerate,
+  onRebuild,
 }: {
   method: MethodPosition
   goalId: string
@@ -859,7 +855,7 @@ function ShapePanel({
   /** Opens the sheet that updates the plan from the latest data. */
   onUpdate: () => void
   /** Opens the sheet that builds the plan again. */
-  onRegenerate: () => void
+  onRebuild: () => void
 }) {
   const text = planShapePanelText(method)
   const goals = useGoals()
@@ -883,7 +879,7 @@ function ShapePanel({
           >
             {planShapeChangeLabel()}
           </Button>
-          <PlanWideActions onUpdate={onUpdate} onRegenerate={onRegenerate} />
+          <PlanWideActions onUpdate={onUpdate} onRebuild={onRebuild} />
         </div>
       </div>
       {text.lead === null ? (
@@ -1008,14 +1004,14 @@ function PlanOverview({
   plan,
   onWhy,
   onUpdate,
-  onRegenerate,
+  onRebuild,
 }: {
   /** The panels' wrapper: the "Plan settings" link in the header scrolls to it. */
   anchor: RefObject<HTMLDivElement>
   plan: PlanWithSessions
   onWhy: (why: WhyTarget) => void
   onUpdate: () => void
-  onRegenerate: () => void
+  onRebuild: () => void
 }) {
   const revisions = usePlanRevisions()
   const units = useSettings().data?.units ?? 'mi'
@@ -1057,12 +1053,12 @@ function PlanOverview({
           held={planShapeHold(plan.method, plan.load)}
           onWhy={onWhy}
           onUpdate={onUpdate}
-          onRegenerate={onRegenerate}
+          onRebuild={onRebuild}
         />
       ) : (
         // The server always reads a method for a version-2 plan; the actions must not depend on it.
         <div className={styles.panelActions}>
-          <PlanWideActions onUpdate={onUpdate} onRegenerate={onRegenerate} />
+          <PlanWideActions onUpdate={onUpdate} onRebuild={onRebuild} />
         </div>
       )}
       {plan.checklist.length > 0 ? (
@@ -1674,6 +1670,9 @@ export function PlanPage() {
   const notice = usePlanNotice({ enabled: plan.data === null })
   const loads = combineQueries([plan, goals])
   const loadView = useLoadView(loads)
+  // The sheet that rebuilds the weeks from today, and the one that builds a new plan (which a
+  // version-1 plan, with no sessions to rebuild, reaches from the header as "Regenerate plan").
+  const [rebuilding, setRebuilding] = useState(false)
   const [regenerating, setRegenerating] = useState(false)
   const [openSessionId, setOpenSessionId] = useState<string | null>(null)
   const [why, setWhy] = useState<WhyTarget | null>(null)
@@ -1876,8 +1875,8 @@ export function PlanPage() {
           onUpdate={() => {
             setUpdating(true)
           }}
-          onRegenerate={() => {
-            setRegenerating(true)
+          onRebuild={() => {
+            setRebuilding(true)
           }}
         />
       ) : null}
@@ -1912,18 +1911,30 @@ export function PlanPage() {
           }}
         />
       ) : null}
+      {rebuilding ? (
+        <RebuildSheet
+          plan={plan.data}
+          onStartNew={() => {
+            setRebuilding(false)
+            setRegenerating(true)
+          }}
+          onClose={() => {
+            setRebuilding(false)
+          }}
+        />
+      ) : null}
       {regenerating ? (
         <Sheet
           open
-          title="Regenerate plan"
+          title={hasSessions ? rebuildText('rebuild.new-plan.title') : 'Regenerate plan'}
           onClose={() => {
             setRegenerating(false)
           }}
         >
           <p className={styles.explain}>
-            Regenerating builds a new plan from today. This plan is kept, and you can bring it back
-            from <Link to="/goals">Goals</Link>. Edited weeks are not carried over. Reviews are
-            kept.
+            {hasSessions ? 'Starting a new plan builds it' : 'Regenerating builds a new plan'} from
+            today. This plan is kept, and you can bring it back from <Link to="/goals">Goals</Link>.
+            Edited weeks are not carried over. Reviews are kept.
           </p>
           {eligible.length === 0 ? (
             <p className={styles.explain}>

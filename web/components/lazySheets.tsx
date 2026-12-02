@@ -91,6 +91,9 @@ export const LoadSettingSheet = lazySheet(() =>
 export const PlanShapeSheet = lazySheet(() =>
   import('./PlanShapeSheet.tsx').then((module) => module.PlanShapeSheet),
 )
+export const RebuildSheet = lazySheet(() =>
+  import('./RebuildSheet.tsx').then((module) => module.RebuildSheet),
+)
 export const NotFullSheet = lazySheet(() =>
   import('./disruption/NotFullSheet.tsx').then((module) => module.NotFullSheet),
 )

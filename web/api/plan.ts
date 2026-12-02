@@ -15,6 +15,8 @@ import type {
   PlanSession,
   PlanWeek,
   PlanWithSessions,
+  RebuildResult,
+  RebuildSettings,
   RestorePlanResult,
   SessionWorkoutView,
   UndoResult,
@@ -281,6 +283,27 @@ export function useChangeMethod() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (method: PresetId) => api<MethodChangeResult>('PUT', '/plan/method', { method }),
+    onSuccess: () => invalidatePlanReaders(queryClient, isPreviewQuery),
+  })
+}
+
+/** The action whose preview the Rebuild from today sheet reads: the settings that differ from the plan's. */
+export function rebuildAction(settings: RebuildSettings): PlanAction {
+  return { type: 'rebuild', settings }
+}
+
+/**
+ * Rebuilds the weeks from today with new settings, for the same goal (`POST /api/plan/rebuild`): one
+ * revision that undoes like any other, or `revision: null` when no setting differed from the plan's.
+ * `expectHash` is the hash of the preview the runner read; a plan that has moved since answers 409
+ * with a newer preview (`commitFailure`). The readers of the plan are read again, as after any
+ * other re-plan; the preview the runner just applied is left alone.
+ */
+export function useRebuildPlan() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ settings, expectHash }: { settings: RebuildSettings; expectHash: string }) =>
+      api<RebuildResult>('POST', '/plan/rebuild', { settings, expectHash }),
     onSuccess: () => invalidatePlanReaders(queryClient, isPreviewQuery),
   })
 }

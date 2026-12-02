@@ -38,6 +38,7 @@ import { RACE_HEAT_TEMPLATES } from './raceHeat.ts'
 import { RACE_PLAN_TEMPLATES } from './racePlan.ts'
 import { RACE_PLAN_ROAD_TEMPLATES } from './racePlanRoad.ts'
 import { RAISE_TEMPLATES } from './raise.ts'
+import { REBUILD_TEMPLATES } from './rebuild.ts'
 import { REVIEW_PREFILL_TEMPLATES } from './reviewPrefill.ts'
 import { ADJUST_TEMPLATES, REVISION_TEMPLATES, WINDOW_TEMPLATES } from './revision.ts'
 import { REVISION_VIEW_TEMPLATES } from './revisionView.ts'
@@ -117,6 +118,7 @@ export const TEMPLATES = {
   ...ERROR_TEMPLATES,
   ...REVIEW_PREFILL_TEMPLATES,
   ...RAISE_TEMPLATES,
+  ...REBUILD_TEMPLATES,
   ...PLAN_STRIP_TEMPLATES,
   ...STRENGTH_PAGE_TEMPLATES,
   ...STRENGTH_REVIEW_TEMPLATES,
