@@ -34,13 +34,15 @@ export const GOALS_TEMPLATES = {
     { goal: 'text', date: 'date' },
     { fallback: 'An earlier plan for this goal was archived.' },
   ),
-  // The same note when the goal has a plan now: the archived one is the plan the current one replaced.
+  // The same note when the goal has a plan now. The archived plan is an earlier plan of the goal: after
+  // a goal switch or a restore it need not be the one the current plan replaced, so the note says
+  // only when it was archived.
   'goals.restore.note-replaced': tpl(
-    'The plan this one replaced on {date} can be brought back. The current plan is kept as archived.',
+    'An earlier plan for this goal, archived on {date}, can be brought back. The current plan is kept as archived.',
     { date: 'date' },
     {
       fallback:
-        'The plan this one replaced can be brought back. The current plan is kept as archived.',
+        'An earlier plan for this goal can be brought back. The current plan is kept as archived.',
     },
   ),
   'goals.restore.button': tpl('Restore this plan', {}, { shape: 'label' }),
@@ -103,7 +105,7 @@ export function restoreNoteText(goal: string, archivedOn: string): string {
   return render(T['goals.restore.note'], { goal, date: { kind: 'date', iso: archivedOn } }, UNITS)
 }
 
-/** "The plan this one replaced on 22 Oct can be brought back. ..." for a goal that has a plan now. */
+/** "An earlier plan for this goal, archived on 22 Oct, can be brought back. ..." for a goal that has a plan now. */
 export function restoreReplacedNoteText(archivedOn: string): string {
   return render(
     T['goals.restore.note-replaced'],

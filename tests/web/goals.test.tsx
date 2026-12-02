@@ -1001,7 +1001,7 @@ describe('Restore this plan', () => {
   })
 
   const REPLACED_NOTE =
-    'The plan this one replaced on 22 Oct can be brought back. The current plan is kept as archived.'
+    'An earlier plan for this goal, archived on 22 Oct, can be brought back. The current plan is kept as archived.'
 
   test('offers the plan a same-goal regenerate replaced, in words for that case', async () => {
     withArchive([archivedPlan({ id: 'p3', goalId: 'g2', goalName: 'Autumn 10K' })])
@@ -1047,7 +1047,7 @@ describe('Restore this plan', () => {
     // The plan that was just replaced is now the one offered, dated the day it was archived.
     expect(
       await within(card).findByText(
-        'The plan this one replaced on 25 Oct can be brought back. The current plan is kept as archived.',
+        'An earlier plan for this goal, archived on 25 Oct, can be brought back. The current plan is kept as archived.',
       ),
     ).toBeInTheDocument()
     await user.click(within(card).getByRole('button', { name: 'Restore this plan' }))
