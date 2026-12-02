@@ -9,7 +9,7 @@ import { notFound, parse, validationError } from '../errors.ts'
 import { toPlanWeek } from '../serialize.ts'
 import { adjustmentOfPatch } from '../services/adjust.ts'
 import { listDisruptions } from '../services/disruptions.ts'
-import { assertGenerateCurrent, previewGeneratedPlan } from '../services/generatePreview.ts'
+import { generateConfirmed, previewGeneratedPlan } from '../services/generatePreview.ts'
 import {
   commitAdjust,
   commitDisruption,
@@ -21,11 +21,7 @@ import {
   previewAction,
   previewAdjust,
 } from '../services/planActions.ts'
-import {
-  generateEnginePlan,
-  linkPlanSession,
-  loadPlanWithSessions,
-} from '../services/planEngine.ts'
+import { linkPlanSession, loadPlanWithSessions } from '../services/planEngine.ts'
 import { requirePlanNotice } from '../services/planNotice.ts'
 import { listArchivedPlans, restoreArchivedPlan } from '../services/planSwitch.ts'
 import { listRevisions, markRevisionSeen } from '../services/revisions.ts'
@@ -257,8 +253,7 @@ export function planRouter(deps: Deps): Router {
     const body = parse(generateBody, req.body)
     await requirePlanNotice(prisma, req.userId, req.runnerDay.today)
     const args = generateArgs(req, body)
-    await assertGenerateCurrent(deps, args, body.expectHash)
-    res.status(201).json(await generateEnginePlan(deps, args))
+    res.status(201).json(await generateConfirmed(deps, args, body.expectHash))
   })
 
   // What a generate would build and what it would replace, read against the plan in force. Writes

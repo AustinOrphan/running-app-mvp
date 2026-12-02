@@ -2,19 +2,21 @@
 // A new plan stays the way to follow another goal, and this is its preview: `draftEnginePlan` is
 // the code the generate itself starts from, so the weeks shown are the weeks written. The plan it
 // archives is the one the restore offer brings back, which is the undo.
-import { createHash } from 'node:crypto'
-import {
-  generatedSummary,
-  goalSwitchSummary,
-  stalePreviewMessage,
-} from '../../shared/copy/revision.ts'
+import { generatedSummary, stalePreviewMessage } from '../../shared/copy/revision.ts'
+import { mondayOf } from '../../shared/dates.ts'
 import type { EngineInput } from '../../shared/engine/types.ts'
-import type { GeneratePreview } from '../../shared/types.ts'
+import type { GeneratePreview, PlanWithSessions } from '../../shared/types.ts'
 import type { Deps } from '../app.ts'
 import { conflict } from '../errors.ts'
 import { toPlanWeek } from '../serialize.ts'
-import { canonicalJson, compareWeeks } from './planActions.ts'
-import { draftEnginePlan, failedChecklist } from './planEngine.ts'
+import { compareWeeks } from './planActions.ts'
+import {
+  draftEnginePlan,
+  failedChecklist,
+  generateEnginePlan,
+  generateHash,
+  StaleGenerate,
+} from './planEngine.ts'
 import { headRevisionOf } from './replan.ts'
 
 interface GenerateArgs {
@@ -43,7 +45,9 @@ export async function previewGeneratedPlan(
     include: {
       goal: { select: { name: true } },
       weeks: true,
-      sessions: { select: { date: true, activityId: true, original: true, status: true } },
+      sessions: {
+        select: { date: true, activityId: true, original: true, status: true, trimmed: true },
+      },
     },
   })
   const head = active === null ? null : await headRevisionOf(prisma, active.id)
@@ -54,12 +58,13 @@ export async function previewGeneratedPlan(
     draft.weeks,
     today,
   )
-  const summarise =
-    active !== null && active.goalId !== goal.id ? goalSwitchSummary : generatedSummary
+  // `POST /generate` records reason `generate` for any goal (only Make active writes `goal-switch`),
+  // so the preview shows the summary the revision will carry.
+  const monday = mondayOf(today)
   return {
     goalId: goal.id,
     goalName: goal.name,
-    summary: summarise(goal.name, draft.weeks.length, draft.sessions.length),
+    summary: generatedSummary(goal.name, draft.weeks.length, draft.sessions.length),
     weeks,
     unchangedWeeks,
     replaces:
@@ -73,45 +78,40 @@ export async function previewGeneratedPlan(
             runsLinked: active.sessions.filter((s) => s.activityId !== null).length,
             editedWeeks: active.weeks.filter(
               (w) =>
-                w.weekStart >= today &&
+                w.weekStart >= monday &&
                 (w.targetSource === 'override' || w.targetSource === 'review'),
             ).length,
+            // The weekly decision's own trim of a quality session is not a runner's edit.
             editedSessions: active.sessions.filter(
-              (s) => s.date >= today && s.original !== null && s.status !== 'completed',
+              (s) =>
+                s.date >= today && s.original !== null && s.status !== 'completed' && !s.trimmed,
             ).length,
           },
     warnings: draft.warnings,
     blocked: blocked !== null,
     reasons: blocked === null ? [] : [{ code: 'checklist', message: blocked.message }],
-    hash: createHash('sha256')
-      .update(
-        canonicalJson({
-          goalId: goal.id,
-          replaces: active?.id ?? null,
-          head,
-          today,
-          weeks: draft.weeks,
-          sessions: draft.sessions,
-        }),
-      )
-      .digest('hex'),
+    hash: generateHash({ goalId: goal.id, replaces: active?.id ?? null, head, today, draft }),
     today,
   }
 }
 
 /**
- * A generate that sends the hash of its preview is refused (409 `stale-preview`, with the new
- * preview) when the plan it would build or the plan it would replace has moved since. Without a
- * hash nothing is checked.
+ * A generate. One that sends the hash of its preview writes the draft it compared and is refused
+ * (409 `stale-preview`, with the new preview) when the plan it would build or the plan it would
+ * replace has moved since, also inside the write. Without a hash nothing is checked.
  */
-export async function assertGenerateCurrent(
+export async function generateConfirmed(
   deps: Deps,
   args: GenerateArgs,
   expectHash: string | undefined,
-): Promise<void> {
-  if (expectHash === undefined) return
-  const preview = await previewGeneratedPlan(deps, args)
-  if (preview.hash !== expectHash) {
-    throw conflict(stalePreviewMessage(), { code: 'stale-preview', preview })
+): Promise<PlanWithSessions> {
+  try {
+    return await generateEnginePlan(deps, { ...args, expectHash })
+  } catch (error) {
+    if (!(error instanceof StaleGenerate)) throw error
+    throw conflict(stalePreviewMessage(), {
+      code: 'stale-preview',
+      preview: await previewGeneratedPlan(deps, args),
+    })
   }
 }

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest'
 import { assertCleanCopy } from '../../shared/copy/lint.ts'
 import { addDays, mondayOf, todayIso } from '../../shared/dates.ts'
+import { isTrimmed, TRIM_RULE } from '../../shared/domain/sessionStatus.ts'
 import type { GeneratePreview, PlanWithSessions } from '../../shared/types.ts'
 import {
   client,
@@ -127,6 +128,80 @@ describe('POST /api/plan/generate/preview', () => {
 
     const preview = (await previewGenerate(user, goal.id)).body as GeneratePreview
     expect(preview.replaces).toMatchObject({ planId, sameGoal: true, editedWeeks: 1 })
+  })
+
+  test('counts an overridden current week as an edited week', async () => {
+    const { user, goal } = await seedPlan('generate-preview-current@example.com')
+    const week = (await readPlan(user)).weeks.find((w) => w.weekStart === thisMonday)!
+    const edited = await client(ctx, user)
+      .put(`/api/plan/weeks/${week.weekStart}`)
+      .send({ targetRunMin: week.targetRunMin - 10, overrideNote: 'A cold.' })
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200)
+
+    const preview = (await previewGenerate(user, goal.id)).body as GeneratePreview
+    expect(preview.replaces).toMatchObject({ editedWeeks: 1 })
+  })
+
+  test('counts a runner’s edited sessions, not the automatic quality trim', async () => {
+    const { user, goal, planId } = await seedPlan('generate-preview-trim@example.com')
+    const future = await ctx.prisma.planSession.findMany({
+      where: { planId, date: { gte: addDays(today, 1) }, activityId: null },
+      orderBy: [{ date: 'asc' }, { order: 'asc' }],
+      take: 2,
+    })
+    expect(future).toHaveLength(2)
+    const rules = JSON.stringify([TRIM_RULE])
+    await ctx.prisma.planSession.update({
+      where: { id: future[0]!.id },
+      data: { original: '{}', status: 'moved' },
+    })
+    await ctx.prisma.planSession.update({
+      where: { id: future[1]!.id },
+      data: { original: '{}', status: 'downgraded', rules, trimmed: isTrimmed([TRIM_RULE]) },
+    })
+
+    const preview = (await previewGenerate(user, goal.id)).body as GeneratePreview
+    expect(preview.replaces).toMatchObject({ editedSessions: 1 })
+  })
+
+  test('says the summary a generate records, for another goal too', async () => {
+    const { user, planId } = await seedPlan('generate-preview-summary@example.com')
+    const other = await seedGoal(user.id, TEN_K_M, 'Test 10 km')
+    const preview = (await previewGenerate(user, other.id)).body as GeneratePreview
+    const created = await client(ctx, user)
+      .post('/api/plan/generate')
+      .send({ goalId: other.id, expectHash: preview.hash })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const revision = await ctx.prisma.planRevision.findFirstOrThrow({
+      where: { planId: (created.body as PlanWithSessions).id },
+    })
+    expect(revision.reason).toBe('generate')
+    expect(revision.summary).toBe(preview.summary)
+    expect(planId).not.toBe((created.body as PlanWithSessions).id)
+  })
+
+  test('a plan change between the preview and the generate is refused; an unchanged one is written', async () => {
+    const { user, planId } = await seedPlan('generate-preview-between@example.com')
+    const other = await seedGoal(user.id, TEN_K_M, 'Test 10 km')
+    const preview = (await previewGenerate(user, other.id)).body as GeneratePreview
+    // another write lands on the plan in force: a newer revision, the drafted weeks the same
+    await ctx.prisma.planRevision.create({
+      data: { planId, reason: 'owner', summary: 'Another write.' },
+    })
+    const plans = await ctx.prisma.plan.count({ where: { userId: user.id } })
+
+    const refused = await client(ctx, user)
+      .post('/api/plan/generate')
+      .send({ goalId: other.id, expectHash: preview.hash })
+    expect(refused.status).toBe(409)
+    expect(await ctx.prisma.plan.count({ where: { userId: user.id } })).toBe(plans)
+
+    const fresh = (await previewGenerate(user, other.id)).body as GeneratePreview
+    const written = await client(ctx, user)
+      .post('/api/plan/generate')
+      .send({ goalId: other.id, expectHash: fresh.hash })
+    expect(written.status, JSON.stringify(written.body)).toBe(201)
+    expect(await ctx.prisma.plan.count({ where: { userId: user.id } })).toBe(plans + 1)
   })
 
   test('a first plan replaces nothing', async () => {
