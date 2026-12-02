@@ -499,11 +499,11 @@ export async function assessSessionsQuietly(
  * without this the restored plan would read days run on another plan as not run. It reads no
  * archive day: every activity that is linked to a session of another archived plan (the plan just
  * archived or an older one), dated in the restored plan's span (its first week's Monday to its
- * last week's Sunday) and free in it is unlinked (`unlink`: the refusals and every other field
- * stay). Free means a session of the same date and kind holds no activity, which a link the runner
- * made by hand then takes as an owner link, or a session with no activity passes the matcher's
- * test (`stillFits`). The other moved runs go through `matchAndAssess` on the restored plan, which
- * also assesses the carried links. A run dated outside the span stays where it is.
+ * last week's Sunday) is unlinked (`unlink`: the refusals and every other field stay). A link the
+ * runner made by hand is carried as an owner link onto the restored plan's free session of the
+ * same date and kind. The other moved runs go through `matchAndAssess` on the restored plan, which
+ * also assesses the carried links; one it has no session for stays unlinked, so a session moved
+ * onto its day later can claim it. A run dated outside the span stays where it is.
  */
 export async function rehomeRuns(
   deps: Deps,
@@ -532,27 +532,16 @@ export async function rehomeRuns(
       const ids: string[] = []
       for (const { activity, ...row } of rows) {
         if (activity === null || row.activityId === null) continue
-        // The restored plan's sessions a day either side of the run that no activity holds.
-        const free = await tx.planSession.findMany({
-          where: {
-            planId: args.to.planId,
-            activityId: null,
-            date: {
-              gte: addDays(activity.date, -MATCH_SPREAD_DAYS),
-              lte: addDays(activity.date, MATCH_SPREAD_DAYS),
-            },
-          },
-          orderBy: { order: 'asc' },
-        })
-        const paired =
-          row.linkSource === 'owner'
-            ? free.find((s) => s.date === row.date && s.kind === row.kind)
-            : undefined
-        const run = toActivity(activity)
-        if (paired === undefined && !free.some((s) => stillFits(s, run))) continue
+        // A run the restored plan has no session for is freed too: left on an archived session the
+        // matcher would skip it for good, even after a session moves onto its day.
         await unlink(tx, userId, row)
         ids.push(row.activityId)
-        if (paired === undefined) continue
+        if (row.linkSource !== 'owner') continue
+        const paired = await tx.planSession.findFirst({
+          where: { planId: args.to.planId, date: row.date, kind: row.kind, activityId: null },
+          orderBy: { order: 'asc' },
+        })
+        if (paired === null) continue
         await tx.planSession.update({
           where: { id: paired.id, plan: { userId } },
           data: { activityId: row.activityId, linkSource: 'owner' },
