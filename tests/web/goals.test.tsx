@@ -104,6 +104,7 @@ function makePlan(over: Partial<PlanWithSessions> = {}): PlanWithSessions {
     load: { requested: 'steady', position: 'steady', held: null, ageCapped: false },
     method: { requested: 'default', effective: 'default', reason: null },
     recoveryCycle: null,
+    strengthSessions: null,
     ...over,
   }
 }
@@ -980,7 +981,7 @@ describe('Restore this plan', () => {
     expectCleanCopy(container)
   })
 
-  test('offers nothing for a plan that cannot come back, or for a goal that has the plan', async () => {
+  test('offers nothing for a plan that cannot come back', async () => {
     withArchive([
       archivedPlan({
         id: 'p1',
@@ -988,7 +989,6 @@ describe('Restore this plan', () => {
         restorable: false,
         reason: 'The race date has passed.',
       }),
-      archivedPlan({ id: 'p3', goalId: 'g2' }),
     ])
     renderWithToasts()
     await screen.findByRole('article', { name: 'Spring half' })
@@ -997,6 +997,67 @@ describe('Restore this plan', () => {
     })
     expect(screen.queryByRole('button', { name: 'Restore this plan' })).not.toBeInTheDocument()
     expect(screen.queryByText(/was archived on/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/can be brought back/)).not.toBeInTheDocument()
+  })
+
+  const REPLACED_NOTE =
+    'The plan this one replaced on 22 Oct can be brought back. The current plan is kept as archived.'
+
+  test('offers the plan a same-goal regenerate replaced, in words for that case', async () => {
+    withArchive([archivedPlan({ id: 'p3', goalId: 'g2', goalName: 'Autumn 10K' })])
+    const { container } = renderWithToasts('UTC')
+
+    const card = await screen.findByRole('article', { name: 'Autumn 10K' })
+    expect(await within(card).findByText(REPLACED_NOTE)).toBeInTheDocument()
+    expect(
+      within(card).getByRole('button', { name: 'Restore this plan' }),
+    ).toHaveAccessibleDescription(REPLACED_NOTE)
+    // The goal switch wording is for a goal whose plan is gone.
+    expect(screen.queryByText(/was archived on/)).not.toBeInTheDocument()
+    expectCleanCopy(container)
+  })
+
+  test('offers the plan that was replaced in turn, so the runner can go back and forth', async () => {
+    const user = userEvent.setup()
+    // p3 is the plan the current one (p2) replaced; a restore swaps them.
+    let activeId = 'p2'
+    const archivedAt = { p2: '2026-10-25T12:00:00.000Z', p3: '2026-10-22T12:00:00.000Z' }
+    const { calls } = withArchive([], {
+      'GET /api/plan': () => makePlan({ id: activeId, goalId: 'g2' }),
+      'GET /api/plan/archived': () => {
+        const other = activeId === 'p2' ? 'p3' : 'p2'
+        return [archivedPlan({ id: other, goalId: 'g2', archivedAt: archivedAt[other] })]
+      },
+      'POST /api/plan/archived/p2/restore': () => {
+        activeId = 'p2'
+        return { planId: 'p2', goalId: 'g2', replanned: true, message: null }
+      },
+      'POST /api/plan/archived/p3/restore': () => {
+        activeId = 'p3'
+        return { planId: 'p3', goalId: 'g2', replanned: true, message: null }
+      },
+    })
+    renderWithToasts('UTC')
+
+    const card = await screen.findByRole('article', { name: 'Autumn 10K' })
+    expect(await within(card).findByText(REPLACED_NOTE)).toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: 'Restore this plan' }))
+    expect(await screen.findByText('Plan restored.')).toBeInTheDocument()
+
+    // The plan that was just replaced is now the one offered, dated the day it was archived.
+    expect(
+      await within(card).findByText(
+        'The plan this one replaced on 25 Oct can be brought back. The current plan is kept as archived.',
+      ),
+    ).toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: 'Restore this plan' }))
+    await waitFor(() => {
+      expect(within(card).getByText(REPLACED_NOTE)).toBeInTheDocument()
+    })
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual([
+      '/api/plan/archived/p3/restore',
+      '/api/plan/archived/p2/restore',
+    ])
   })
 
   test('restores the plan and says so', async () => {

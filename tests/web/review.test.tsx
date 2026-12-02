@@ -122,6 +122,7 @@ function makePlan(weeks: PlanWeekView[], over: Partial<PlanWithSessions> = {}): 
     load: null,
     method: null,
     recoveryCycle: null,
+    strengthSessions: null,
     ...over,
   }
 }

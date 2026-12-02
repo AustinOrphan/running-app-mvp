@@ -241,6 +241,11 @@ describe('version-2 plan generation', () => {
       .send({ goalId: goal.id, options: { strengthSessions: 0, recoveryCycle: '2:1' } })
     expect(res.status).toBe(201)
     expect((res.body as PlanWithSessions).sessions.some((s) => s.kind === 'strength')).toBe(false)
+    // a chosen 0 is a choice, not an absence, so Regenerate starts from it
+    expect((res.body as PlanWithSessions).strengthSessions).toBe(0)
+    expect(
+      ((await client(ctx, u).get('/api/plan')).body as PlanWithSessions).strengthSessions,
+    ).toBe(0)
     const row = await ctx.prisma.plan.findUniqueOrThrow({
       where: { id: (res.body as { id: string }).id },
     })
@@ -264,6 +269,8 @@ describe('version-2 plan generation', () => {
     const decided = await generated(u, goal.id)
     expect(decided.recoveryCycle).toBeNull()
     expect(((await api.get('/api/plan')).body as PlanWithSessions).recoveryCycle).toBeNull()
+    // the strength choice rides along with the cycle: absent when none was sent
+    expect(decided.strengthSessions).toBeNull()
     const row = await ctx.prisma.plan.findUniqueOrThrow({ where: { id: decided.id } })
     expect(JSON.parse(row.options)).not.toHaveProperty('recoveryCycle')
   })
