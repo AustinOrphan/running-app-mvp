@@ -15,6 +15,7 @@ import {
   commitLoadSetting,
   commitMethod,
   commitRaise,
+  commitRebuild,
   commitReplan,
   commitUndo,
   previewAction,
@@ -131,6 +132,23 @@ const loadBody = z.strictObject({ loadAppetite: z.enum(LOAD_APPETITES) })
 /** The plan shape: one of the method presets of the Generate form (rules P1 to P4). */
 const methodBody = z.strictObject({ method: z.enum(PRESET_IDS) })
 
+/**
+ * The settings a rebuild from today may change, for the same goal (ADR 0007, addendum 2026-12-02);
+ * at least one. The goal and its date are not here: they belong to the goal.
+ */
+const rebuildSettings = z
+  .strictObject({
+    strengthSessions: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+    recoveryCycle: z.enum(['3:1', '2:1', 'auto']).optional(),
+    tidModel: z.enum(['pyramidal', 'polarized']).optional(),
+    loadAppetite: z.enum(LOAD_APPETITES).optional(),
+    method: z.enum(PRESET_IDS).optional(),
+  })
+  .refine((settings) => Object.values(settings).some((value) => value !== undefined), {
+    message: 'Send at least one setting to change.',
+  })
+const rebuildBody = z.strictObject({ settings: rebuildSettings, expectHash })
+
 /** The yes to the offer to raise the plan to match recent weeks (rule E7): the week and figure shown. */
 const raiseBody = z.strictObject({
   weekStart: z
@@ -190,6 +208,7 @@ const adjustBody = z.strictObject({ adjustment, dryRun: z.boolean().optional(), 
 /** What a preview can be asked of: a re-plan, an undo, an adjustment and the rest-window actions. */
 const previewBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('replan') }),
+  z.strictObject({ type: z.literal('rebuild'), settings: rebuildSettings }),
   z.strictObject({ type: z.literal('undo'), revisionId: z.string().min(1).max(64) }),
   z.strictObject({
     type: z.literal('adjust'),
@@ -278,6 +297,24 @@ export function planRouter(deps: Deps): Router {
     const { method } = parse(methodBody, req.body)
     const { today, tz } = req.runnerDay
     res.json(await commitMethod(deps, { userId: req.userId, method, today, tz }))
+  })
+
+  // Rebuilds the weeks from today with new settings, for the same goal: one revision (reason
+  // `rebuild`) with an undo. The preview is POST /preview with `{ type: 'rebuild', settings }`, and
+  // its hash goes back as `expectHash`. No setting that differs from the plan's writes nothing and
+  // answers `revision: null`.
+  router.post('/rebuild', async (req, res) => {
+    const body = parse(rebuildBody, req.body)
+    const { today, tz } = req.runnerDay
+    res.json(
+      await commitRebuild(deps, {
+        userId: req.userId,
+        settings: body.settings,
+        today,
+        tz,
+        expectHash: body.expectHash,
+      }),
+    )
   })
 
   // The runner's yes to the offer to raise the plan to match recent weeks: one re-plan, one revision
