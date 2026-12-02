@@ -275,26 +275,36 @@ export function canonicalJson(value: unknown): string {
 }
 
 /**
- * The hash of a generate's preview: the goal, the plan it replaces and that plan's newest revision,
- * today, and the drafted weeks and sessions. The preview and the generate both compute it, so a
- * generate compares the draft it is about to write.
+ * The hash of a generate's preview: the goal (id and name), the plan it replaces and that plan's
+ * newest revision, today, the options the plan is stored with, and the draft's weeks, sessions,
+ * warnings, feasibility and params version: everything the preview shows or the write stores. The
+ * preview and the generate both compute it, so a generate compares the draft it is about to write.
  */
 export function generateHash(parts: {
-  goalId: string
+  goal: { id: string; name: string }
   replaces: string | null
   head: string | null
   today: string
-  draft: Pick<ReturnType<typeof buildPlan>, 'weeks' | 'sessions'>
+  options: unknown
+  draft: Pick<
+    ReturnType<typeof buildPlan>,
+    'weeks' | 'sessions' | 'warnings' | 'feasibility' | 'paramsVersion'
+  >
 }): string {
   return createHash('sha256')
     .update(
       canonicalJson({
-        goalId: parts.goalId,
+        goalId: parts.goal.id,
+        goalName: parts.goal.name,
         replaces: parts.replaces,
         head: parts.head,
         today: parts.today,
+        options: parts.options,
         weeks: parts.draft.weeks,
         sessions: parts.draft.sessions,
+        warnings: parts.draft.warnings,
+        feasibility: parts.draft.feasibility,
+        paramsVersion: parts.draft.paramsVersion,
       }),
     )
     .digest('hex')
@@ -395,7 +405,7 @@ export async function generateEnginePlan(
   if (
     args.expectHash !== undefined &&
     args.expectHash !==
-      generateHash({ goalId: goal.id, replaces: replaced?.id ?? null, head, today, draft })
+      generateHash({ goal, replaces: replaced?.id ?? null, head, today, options, draft })
   ) {
     throw new StaleGenerate()
   }

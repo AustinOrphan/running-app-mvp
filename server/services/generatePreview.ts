@@ -4,7 +4,8 @@
 // archives is the one the restore offer brings back, which is the undo.
 import { generatedSummary, stalePreviewMessage } from '../../shared/copy/revision.ts'
 import { mondayOf } from '../../shared/dates.ts'
-import type { EngineInput } from '../../shared/engine/types.ts'
+import { trimQuality } from '../../shared/engine/adapt.ts'
+import type { EngineInput, SessionSpec } from '../../shared/engine/types.ts'
 import type { GeneratePreview, PlanWithSessions } from '../../shared/types.ts'
 import type { Deps } from '../app.ts'
 import { conflict } from '../errors.ts'
@@ -18,6 +19,29 @@ import {
   StaleGenerate,
 } from './planEngine.ts'
 import { headRevisionOf } from './replan.ts'
+
+/**
+ * A session the weekly decision trimmed (`trimmed`) and the runner has not touched since: it still
+ * stands on the trim's own date, kind, status and length, which `trimQuality` recomputes from the
+ * stored `original`. The trim is not a runner's edit; a move, swap, shortening or skip after it
+ * leaves the row trimmed but changes one of those, so it counts.
+ */
+function isUntouchedTrim(row: {
+  date: string
+  kind: string
+  durationMin: number
+  status: string
+  trimmed: boolean
+  original: string | null
+}): boolean {
+  if (!row.trimmed || row.original === null || row.status !== 'downgraded') return false
+  const original = JSON.parse(row.original) as SessionSpec
+  return (
+    row.date === original.date &&
+    row.kind === original.kind &&
+    row.durationMin === trimQuality(original, '').durationMin
+  )
+}
 
 interface GenerateArgs {
   userId: string
@@ -46,12 +70,20 @@ export async function previewGeneratedPlan(
       goal: { select: { name: true } },
       weeks: true,
       sessions: {
-        select: { date: true, activityId: true, original: true, status: true, trimmed: true },
+        select: {
+          date: true,
+          kind: true,
+          durationMin: true,
+          activityId: true,
+          original: true,
+          status: true,
+          trimmed: true,
+        },
       },
     },
   })
   const head = active === null ? null : await headRevisionOf(prisma, active.id)
-  const { goal, draft } = await draftEnginePlan(deps, args)
+  const { goal, options, draft } = await draftEnginePlan(deps, args)
   const blocked = failedChecklist(draft.checklist)
   const { weeks, unchangedWeeks } = compareWeeks(
     (active?.weeks ?? []).map(toPlanWeek),
@@ -81,16 +113,18 @@ export async function previewGeneratedPlan(
                 w.weekStart >= monday &&
                 (w.targetSource === 'override' || w.targetSource === 'review'),
             ).length,
-            // The weekly decision's own trim of a quality session is not a runner's edit.
             editedSessions: active.sessions.filter(
               (s) =>
-                s.date >= today && s.original !== null && s.status !== 'completed' && !s.trimmed,
+                s.date >= today &&
+                s.original !== null &&
+                s.status !== 'completed' &&
+                !isUntouchedTrim(s),
             ).length,
           },
     warnings: draft.warnings,
     blocked: blocked !== null,
     reasons: blocked === null ? [] : [{ code: 'checklist', message: blocked.message }],
-    hash: generateHash({ goalId: goal.id, replaces: active?.id ?? null, head, today, draft }),
+    hash: generateHash({ goal, replaces: active?.id ?? null, head, today, options, draft }),
     today,
   }
 }

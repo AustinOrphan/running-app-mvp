@@ -1165,25 +1165,6 @@ export type PlanAdjustment =
   | { type: 'shorten'; durationMin: number }
   | { type: 'skip' }
   | { type: 'restore' }
-/** What a week reads as, for the before and after columns of a plan preview. */
-export interface RebuildWeekFigures {
-  phase: string
-  isRecovery: boolean
-  /** The week's running minutes, as the plan states them. */
-  targetRunMin: number
-  longRunMin: number
-  runDays: number
-  qualitySessions: number
-  strengthSessions: number
-  /** Whether the week is in the strength block (`strength-block`), whatever the sessions it asks for. */
-  strengthBlock: boolean
-}
-/** One week of a plan preview; a side is null for a week the plan does not have on that side. */
-export interface RebuildWeekRow {
-  weekStart: string
-  before: RebuildWeekFigures | null
-  after: RebuildWeekFigures | null
-}
 /**
  * What `POST /api/plan/generate/preview` answers: the new plan a generate would build, read against
  * the plan in force from the current week on, and what the new plan replaces. Nothing is written.
@@ -1233,7 +1214,7 @@ export interface RebuildSettings {
 }
 /** The options of `RebuildSettings`, by name. */
 export type RebuildOption = keyof RebuildSettings
-/** What a week reads as, for the before and after columns of a rebuild preview. */
+/** What a week reads as, for the before and after columns of a rebuild or a new-plan preview. */
 export interface RebuildWeekFigures {
   phase: string
   isRecovery: boolean
@@ -1246,7 +1227,7 @@ export interface RebuildWeekFigures {
   /** Whether the week is in the strength block (`strength-block`), whatever the sessions it asks for. */
   strengthBlock: boolean
 }
-/** One week of a rebuild preview; a side is null for a week the plan does not have on that side. */
+/** One week of a rebuild or a new-plan preview; a side is null for a week the plan does not have on that side. */
 export interface RebuildWeekRow {
   weekStart: string
   before: RebuildWeekFigures | null

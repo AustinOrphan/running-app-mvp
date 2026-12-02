@@ -147,21 +147,62 @@ describe('POST /api/plan/generate/preview', () => {
     const future = await ctx.prisma.planSession.findMany({
       where: { planId, date: { gte: addDays(today, 1) }, activityId: null },
       orderBy: [{ date: 'asc' }, { order: 'asc' }],
-      take: 2,
+      take: 3,
     })
-    expect(future).toHaveLength(2)
+    expect(future).toHaveLength(3)
     const rules = JSON.stringify([TRIM_RULE])
+    const originalOf = (row: (typeof future)[number]) =>
+      JSON.stringify({
+        date: row.date,
+        order: row.order,
+        kind: row.kind,
+        title: row.title,
+        durationMin: row.durationMin,
+        structure: [],
+      })
+    // a session the runner moved
     await ctx.prisma.planSession.update({
       where: { id: future[0]!.id },
       data: { original: '{}', status: 'moved' },
     })
+    // a session the weekly decision trimmed and nobody touched since
     await ctx.prisma.planSession.update({
       where: { id: future[1]!.id },
-      data: { original: '{}', status: 'downgraded', rules, trimmed: isTrimmed([TRIM_RULE]) },
+      data: {
+        original: originalOf(future[1]!),
+        status: 'downgraded',
+        rules,
+        trimmed: isTrimmed([TRIM_RULE]),
+      },
+    })
+    // a trimmed session the runner shortened afterwards: still trimmed, no longer the trim's result
+    await ctx.prisma.planSession.update({
+      where: { id: future[2]!.id },
+      data: {
+        original: originalOf(future[2]!),
+        status: 'downgraded',
+        rules,
+        trimmed: isTrimmed([TRIM_RULE]),
+        durationMin: future[2]!.durationMin - 5,
+      },
     })
 
     const preview = (await previewGenerate(user, goal.id)).body as GeneratePreview
-    expect(preview.replaces).toMatchObject({ editedSessions: 1 })
+    expect(preview.replaces).toMatchObject({ editedSessions: 2 })
+  })
+
+  test('a goal renamed between the preview and the generate is refused as stale', async () => {
+    const { user } = await seedPlan('generate-preview-rename@example.com')
+    const other = await seedGoal(user.id, TEN_K_M, 'Test 10 km')
+    const preview = (await previewGenerate(user, other.id)).body as GeneratePreview
+    await ctx.prisma.goal.update({ where: { id: other.id }, data: { name: 'Renamed 10 km' } })
+    const plans = await ctx.prisma.plan.count({ where: { userId: user.id } })
+
+    const refused = await client(ctx, user)
+      .post('/api/plan/generate')
+      .send({ goalId: other.id, expectHash: preview.hash })
+    expect(refused.status).toBe(409)
+    expect(await ctx.prisma.plan.count({ where: { userId: user.id } })).toBe(plans)
   })
 
   test('says the summary a generate records, for another goal too', async () => {
