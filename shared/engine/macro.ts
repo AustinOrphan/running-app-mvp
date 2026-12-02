@@ -503,6 +503,23 @@ function gainShare(phase: PhaseV2): number {
 }
 
 /**
+ * The strength sessions a week of the strength block asks for [rules E5, H10, F-lib]: the runner's
+ * choice when the plan holds one, else the default of the goal class, held to the profile's own
+ * preference. The one reading, shared by the plan and by a form that starts from the plan's setting.
+ */
+export function requestedStrength(
+  input: Pick<EngineInput, 'options' | 'goal' | 'profile'>,
+): number {
+  return (
+    input.options.strengthSessions ??
+    Math.min(
+      input.goal.isUltra ? P.h10.strengthSessionsPerWeek.value : P.flib.strengthPerWeek.value,
+      input.profile.strengthPreference,
+    )
+  )
+}
+
+/**
  * Where a week stands in its strength block, week k of n: the run of consecutive weeks that carry
  * `strength-block` in `weeks` (the stored weeks and the planned ones) that contains it. Null for a
  * week outside a block [rule E5].
@@ -1703,12 +1720,7 @@ function planWeeks(
   // Strength: a heavy block in base and early build, then maintenance. An ultra goal reads the H10
   // Params in place of the E5 and F-lib ones; their values are equal [rules E5, H10].
   const blockWeeks = goal.isUltra ? P.h10.strengthBlockWeeks.value : P.e5.strengthBlockWeeks.value
-  const requested =
-    input.options.strengthSessions ??
-    Math.min(
-      goal.isUltra ? P.h10.strengthSessionsPerWeek.value : P.flib.strengthPerWeek.value,
-      input.profile.strengthPreference,
-    )
+  const requested = requestedStrength(input)
   const maintenance = Math.min(requested, P.e5.strengthMaintenancePerWeek.value)
   const nonSpecific = phases.filter((p, i) => i < preCount && p.phase !== 'specific').length
   // The block belongs to the weeks and not to a plan [rule E5]. The plan being replaced says where

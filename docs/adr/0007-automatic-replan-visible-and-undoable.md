@@ -166,3 +166,75 @@ earlier revision is then undoable again.
   the evidence that called for it still standing, and it would add a second kind of row to the hash
   check; a revision keeps the one rule (a row changed since blocks the undo) and gives the runner
   the way out.
+
+## Addendum 2026-12-02
+
+A change of the plan's options for the same goal is a re-plan of the plan in force, not a new plan
+(owner decision 2026-12-02, "Rebuild in place + preview"). The action is `rebuild`: the preview is
+`POST /api/plan/preview` with `{ type: 'rebuild', settings }`, the commit is `POST /api/plan/rebuild`
+with `{ settings, expectHash }` (`commitRebuild`, `server/services/planActions.ts`), and both call
+`computeReplan` with `rebuild` set, then `applyReplan`, so `recordPlanWrite` stays the only writer of
+a revision. The reason is `rebuild`, worded "Rebuilt from today". The settings are the five options
+the Generate form offered that forced a regenerate: strength sessions (0, 1 or 2), recovery cycle
+(`3:1`, `2:1` or `auto`), load, method and the intensity model (`polarized` only for a 5 to 10 km
+goal, a 400 otherwise). The goal and its date are not settings: they belong to the goal.
+
+- **Kept** (the stored plan's, as in any re-plan): the plan id and every session id and
+  `externalId`; the weeks before the current Monday and the finished sessions of the current week;
+  the revision log; the strength block's place (`pastStrengthBlock` reads the stored
+  `strength-block` flags) and the recovery count (`keepCadenceAcrossReplan`), so a rebuild cannot
+  restart either; the weekly decisions on stored revisions, `break-repeat` flags and part-week
+  readings; rest windows, which keep holding their days; entered races; weeks whose target the
+  runner set by hand or a review set, up to the usual limits; owner edits of a session for 14 days
+  (the horizon above); the options the settings do not name.
+- **Redrawn:** the weeks from the current Monday (targets, long run, run days, quality and strength
+  session counts, recovery flags, phase), the sessions dated today or later, `Plan.options`
+  (only the options that differ are stored), the params version, feasibility, warnings, checklist
+  and one prediction refresh. A session that does not change keeps its id, so a published workout
+  updates in place.
+- **Released, and shown before the commit:** a week target the runner set by hand or a review set,
+  when the new settings make a rule set that week's figure (a `2:1` cycle puts a recovery week on
+  it). The week is written as the plan's own, the preview lists it (`releasedTargets`) and the undo
+  restores the target and its note. Moving the recovery week around a hand-set target would be an
+  engine change under rule E3; not made.
+- **Data since the last update comes in too.** A rebuild is an update plus the new options. The
+  preview counts how much of its diff a plain update would write (`fromData`), so the effect of
+  the options reads apart from the effect of runs since Monday.
+- **No-op:** a setting equal to the plan's option (an absent option reads as its default; `auto`
+  equals no stored cycle) is not a change. With no change nothing is written, the preview has an
+  empty diff and `noop: true`, and the commit answers `revision: null`, as `PUT /load` and
+  `PUT /method` do for the position they already hold. A second identical rebuild is therefore a
+  fixed point.
+- **Hash:** `sha256` of the canonical JSON of the diff, the id of the newest revision, the runner's
+  day and the settings. The week table, `releasedTargets` and `fromData` are not hashed. A commit
+  whose hash differs, or that meets a revision written meanwhile (`StaleWrite`), answers 409
+  `stale-preview` with the new preview in full. The commit path builds none of the preview-only
+  facts, which would cost a second re-plan. Limit, as for `commitReplan`: the hash covers the diff
+  and the head revision, not the stored rows, so a data change that moves nothing in the diff does
+  not make it stale.
+- **Undo:** `UndoPayload.setting` gains the keys `strengthSessions` (`before` 0, 1, 2 or null),
+  `recoveryCycle` (`before` and `after` `'3:1'`, `'2:1'` or null for the plan's own choice) and
+  `tidModel` (`'polarized'` or null), beside `loadAppetite` and `method`. A null is an absent key.
+  Each holds only the options the rebuild changed. The undo puts `before` back with the rows, and
+  is refused as edited since once the plan holds another value than `after` (`scopeUndo`), as for
+  the two existing keys. A payload stored before this addendum has none of the keys and undoes as
+  it did.
+- **Revision readers:** the allowlists of weekly and review reasons do not name `rebuild`, so it
+  cannot be read as a weekly update or a review. `revisionDiff` attributes a rebuild to the runner.
+
+- **Fact:** the in-place side is pinned by `tests/unit/engine/rebuild-in-place.test.ts` on the twelve
+  matrix athletes, on the day the plan is made and on the Wednesday after four weeks run as planned
+  (checked 2026-12-02): a second rebuild changes nothing in 24 of 24 cases, and a strength change
+  leaves past weeks, `strength-block` weeks and every run unchanged in all 24 x 3 cases.
+  `REBUILD_REPORT=1` prints the comparison with a regenerate at week 4, which moved the strength
+  block or the next recovery week for 11 of 12 athletes (measured 2026-12-02).
+- **Fact:** `PUT /load` and `PUT /method` stay as shortcuts, and a rebuild of the load or the shape
+  alone stores the same options and draws the same weeks as they do (`tests/api/plan-rebuild.test.ts`).
+  Both writers of `options.method` now exist, so the two cannot differ.
+- **Opinion:** one route family with the existing preview and hash beats a `PUT /api/plan/settings`
+  that takes a preview flag. A second preview mechanism would sit beside the hash convention that
+  re-plan, undo, adjust and the rest windows already share; the cost is one preview call before each
+  commit, which the Update sheet already asks for.
+- **Opinion:** keeping the hand-set target rule of an ordinary re-plan, and showing the one case
+  that releases a target, is better than moving a recovery week around a target: it needs no
+  engine change, and only a cycle change produces the case.

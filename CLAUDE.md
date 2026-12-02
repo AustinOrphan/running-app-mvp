@@ -297,8 +297,9 @@ and CodeQL's `analyze` (not strict, no force push, not enforced for admins). The
   weeks carry none), and a re-plan whose shape in effect differs from the stored current week's draws
   that week again under the shape it has (`replan` in `index.ts`, `heldWeek`), except that a persistent
   hold that starts applies at once: the resolver cannot draw a shape it reads as the default (ADR 0017,
-  addendum). The change of the preset in place is `PUT /api/plan/method` (`commitMethod`, reason
-  `method-change`).
+  addendum). The change of the preset in place has two writers: `PUT /api/plan/method`
+  (`commitMethod`, reason `method-change`) and a rebuild from today (`POST /api/plan/rebuild`, below),
+  which stores the same option and draws the same weeks.
 - Entered races (rules K6 and H12, SR1, owner decision D6, 2026-11-14): a goal with priority B or C, status
   `target` and a distance, dated before the goal race, is a race the plan is drawn around, never one it
   suggests. `enteredRacesFor` (`server/services/engineInput.ts`) puts them on `EngineInput.races`;
@@ -455,7 +456,21 @@ and CodeQL's `analyze` (not strict, no force push, not enforced for admins). The
   and each revision stores a `PlanDiff` and an `UndoPayload` built from the rows actually written.
   Summaries are templates in `shared/copy/revision.ts`. The trim of the next quality session after a
   much harder run (`trimNextQuality`, `server/services/execution.ts`) is one too: reason `trim`, `auto`,
-  written in the transaction of the row it shortens.
+  written in the transaction of the row it shortens. A rebuild from today is a re-plan through
+  `computeReplan` and `applyReplan` too (next bullet).
+- Rebuild from today (ADR 0007, addendum 2026-12-02, owner decision 2026-12-02): a change of the plan's
+  strength sessions, recovery cycle, load, method or intensity model for the same goal is the `rebuild`
+  action, never a new plan. The preview is `POST /api/plan/preview` with `{ type: 'rebuild', settings }`
+  (`computeAction`, which adds `rebuild`: the changed weeks, `releasedTargets`, `fromData`), the commit is
+  `POST /api/plan/rebuild` (`commitRebuild`, `expectHash`, no preview-only facts built on that path); both go
+  through `computeReplan({ rebuild })` and `applyReplan`, reason `rebuild`. `settleRebuild`
+  (`server/services/rebuildSettings.ts`) says which options differ (an absent option reads as its default; none
+  differing is a no-op, `revision: null`) and builds the undo, whose `setting` keys are `strengthSessions`,
+  `recoveryCycle` and `tidModel` beside `loadAppetite` and `method`. The strength block's place and the
+  recovery count come from the stored past weeks, so a rebuild cannot restart them. `GET /api/plan` serves
+  `strengthSessionsInUse` (`requestedStrength`, `shared/engine/macro.ts`: the choice, else the default of the
+  goal and the profile, the one reading the engine uses) and `tidModel` for a form to start from, beside the
+  chosen `strengthSessions` (null when none was chosen).
 - Week and statistics code reads `ActivityCore` rows (`loadActivityCores`, seven columns, the last one the elevation gain), from
   `activityLoadStart(first week)` to the last Sunday, never every whole activity. A loop over weeks
   reads the database once for all of them (`executionRecordsByWeek`).

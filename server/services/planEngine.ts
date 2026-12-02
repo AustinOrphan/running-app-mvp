@@ -34,6 +34,7 @@ import {
 } from '../../shared/engine/index.ts'
 import { ownCeilingProposal } from '../../shared/engine/ownCeiling.ts'
 import { loadPosition, rebuildZone, type LoadPosition } from '../../shared/engine/loadSetting.ts'
+import { requestedStrength } from '../../shared/engine/macro.ts'
 import { resolveMethod, type MethodPosition } from '../../shared/engine/methods.ts'
 import { P } from '../../shared/engine/params/index.ts'
 import { sessionTitle } from '../../shared/engine/sessions.ts'
@@ -176,6 +177,8 @@ export async function loadPlanWithSessions(
   // snapshot's state, as the weekly decision is, so that they are the ones the next re-plan applies.
   let load: LoadPosition | null = null
   let method: MethodPosition | null = null
+  // What the rebuild sheet starts from: the strength sessions and the intensity model the plan holds.
+  let held: Pick<PlanWithSessions, 'strengthSessionsInUse' | 'tidModel'> = {}
   if (context !== null) {
     const input = await gatherContextInput(deps, {
       userId,
@@ -185,8 +188,12 @@ export async function loadPlanWithSessions(
     })
     load = loadPosition(input, context.state)
     method = resolveMethod(input, context.state, plan.weeks.map(toPlanWeek))
+    held = {
+      strengthSessionsInUse: requestedStrength(input),
+      ...(input.options.tidModel === undefined ? {} : { tidModel: input.options.tidModel }),
+    }
   }
-  return present(
+  const presented = present(
     plan,
     {
       zones: context?.zones ?? null,
@@ -204,6 +211,7 @@ export async function loadPlanWithSessions(
             today,
           ),
   )
+  return { ...presented, ...held }
 }
 
 /** The columns of a stored week that the engine derives from a draft week. */

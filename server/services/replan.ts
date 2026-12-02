@@ -25,6 +25,8 @@ import {
   overshootsSummary,
   raceChangeSummary,
   raiseSummary,
+  rebuildLines,
+  rebuildNothingSummary,
   rulesChangedSummary,
   stalePreviewMessage,
   targetsSummary,
@@ -45,7 +47,7 @@ import {
   type TargetLimit,
 } from '../../shared/engine/limits.ts'
 import { loadPosition, rebuildZone } from '../../shared/engine/loadSetting.ts'
-import { progressionHold } from '../../shared/engine/macro.ts'
+import { progressionHold, requestedStrength } from '../../shared/engine/macro.ts'
 import { resolveMethod } from '../../shared/engine/methods.ts'
 import { P } from '../../shared/engine/params/index.ts'
 import {
@@ -63,6 +65,7 @@ import type {
   PlanChange,
   PlanDraft,
   PresetId,
+  RecoveryCycle,
   WeekDraft,
   WeeklyDecision,
 } from '../../shared/engine/types.ts'
@@ -70,6 +73,8 @@ import type {
   PlanDiff,
   PlanRevisionReason,
   PlanRevisionView,
+  RebuildOption,
+  RebuildSettings,
   RunMinutes,
   TargetDiffLine,
 } from '../../shared/types.ts'
@@ -86,6 +91,7 @@ import { parsePlanOptions, toPlanRevision, toPlanSession, toPlanWeek } from '../
 import { gatherEngineInput, sessionSpec } from './engineInput.ts'
 import { withGutTrainingOption } from './fuel.ts'
 import { recordPrediction, type PredictionGoal } from './predictionLog.ts'
+import { askedOptions, settleRebuild } from './rebuildSettings.ts'
 import {
   executionRecordsByWeek,
   failedChecklist,
@@ -283,6 +289,30 @@ export interface MethodChange {
 }
 
 /**
+ * A change of the strength sessions a week of the block asks for (rebuild from today). `before` is
+ * null when the plan stored no choice (it read the default of its goal and profile).
+ */
+export interface StrengthChange {
+  before: 0 | 1 | 2 | null
+  after: 0 | 1 | 2
+}
+
+/**
+ * A change of the recovery cycle the runner chose. Null on either side is the plan deciding the
+ * cycle itself: `before` null means none was stored, `after` null that the runner handed it back.
+ */
+export interface CycleChange {
+  before: RecoveryCycle | null
+  after: RecoveryCycle | null
+}
+
+/** A change of the intensity model; null on either side is the plan's own (pyramidal) model. */
+export interface TidChange {
+  before: 'polarized' | null
+  after: 'polarized' | null
+}
+
+/**
  * What it takes to reverse a revision (design 4.2), stored as JSON in `PlanRevision.undo`. It holds
  * rows, never plan-level derived columns (those are recomputed), and the plan options the revision
  * changed: the load setting or the method preset. Server only: no route sends it.
@@ -305,7 +335,13 @@ export interface UndoPayload {
    * payload stored before the option had an action. An undo puts `before` back, and only while the
    * plan still holds `after`: a later change of the option is an edit since (`scopeUndo`).
    */
-  setting?: { loadAppetite?: LoadSettingChange; method?: MethodChange }
+  setting?: {
+    loadAppetite?: LoadSettingChange
+    method?: MethodChange
+    strengthSessions?: StrengthChange
+    recoveryCycle?: CycleChange
+    tidModel?: TidChange
+  }
 }
 
 /** The columns an undo restores: every scalar column of the table except `updatedAt`. */
@@ -613,6 +649,15 @@ export interface ReplanArgs {
    */
   method?: PresetId
   /**
+   * Set by a rebuild from today (ADR 0007, addendum 2026-12-02): the plan's options take the
+   * settings asked for, the weeks from today are drawn with them on the plan in force (the past, the
+   * strength block's position and the recovery cycle's count are the stored plan's, as in any
+   * re-plan), and the revision takes the summary of the change and records every option it changed
+   * for an undo. An option that already holds the value asked for is no change; with none the result
+   * is an ordinary re-plan (`rebuilt` is empty) and the caller writes nothing.
+   */
+  rebuild?: RebuildSettings
+  /**
    * Set by the offer to raise the plan to match recent weeks [rule E7]: the re-plan starts its loading
    * sequence from the level a new plan would read, inside every limit of an ordinary re-plan, and
    * `ReplanResult.raise` says whether the condition holds and which week it lifts first. Never set by
@@ -664,6 +709,11 @@ export interface ReplanResult {
   options?: EngineInput['options']
   /** The change of the load setting this re-plan stores; null when it leaves the setting alone. */
   setting: UndoPayload['setting'] | null
+  /**
+   * The options a rebuild from today changed, in a fixed order; empty when none differed from the
+   * plan's, and null for a re-plan that is not a rebuild.
+   */
+  rebuilt: RebuildOption[] | null
   /** The reason the revision is written with: a weekly update after a long break reads 'break'. */
   reason: PlanRevisionReason
   auto: boolean
@@ -962,8 +1012,10 @@ export async function computeReplan(deps: Deps, args: ReplanArgs): Promise<Repla
   // the switches shows up in the next re-plan's diff, and a preview and its commit agree (design
   // 10.5). `applyReplan` stores the options it was computed with.
   const stored = parsePlanOptions(plan.options)
+  // A rebuild draws with every setting asked for; which of them were changes, and so what is stored,
+  // is settled below once the goal and the profile say what the plan's strength default is.
   const options = await withGutTrainingOption(prisma, userId, {
-    ...stored,
+    ...(args.rebuild === undefined ? stored : askedOptions(stored, args.rebuild)),
     ...(args.loadAppetite === undefined ? {} : { loadAppetite: args.loadAppetite }),
     ...(args.method === undefined ? {} : { method: args.method }),
   })
@@ -974,6 +1026,26 @@ export async function computeReplan(deps: Deps, args: ReplanArgs): Promise<Repla
     // coming [rule J5]; a cold cell gives none and the decision reads the recent runs instead.
     { existing: true, forecast: true },
   )
+  const rebuild =
+    args.rebuild === undefined
+      ? null
+      : settleRebuild(
+          stored,
+          args.rebuild,
+          requestedStrength({ options: stored, goal: gathered.goal, profile: gathered.profile }),
+        )
+  if (args.rebuild?.tidModel === 'polarized' && rebuild?.changed.includes('tidModel')) {
+    // the polarized specific phase is a 5 to 10 km option (the Generate form offers it for those)
+    const shortGoal = gathered.goal.distanceClass === '5k' || gathered.goal.distanceClass === '10k'
+    if (!shortGoal) {
+      throw validationError('The polarized specific phase is for 5 to 10 km goals.', [
+        { path: 'settings.tidModel', message: 'Not offered for this goal.' },
+      ])
+    }
+  }
+  // what the plan stores after the write: the options as drawn, an unchanged one as it was stored
+  const storedOptions =
+    rebuild === null ? options : await withGutTrainingOption(prisma, userId, rebuild.options)
   const hypothetical = args.transform ? args.transform(gathered) : gathered
   const [weekRows, sessionRows] = await Promise.all([
     prisma.planWeek.findMany({ where: { planId: plan.id } }),
@@ -1069,24 +1141,50 @@ export async function computeReplan(deps: Deps, args: ReplanArgs): Promise<Repla
   const position = resolveMethod(input, state, draft.weeks)
   // A change of the method leads with the shape asked for and the weeks drawn again; any other
   // re-plan that finds the shape in effect changed since the plan was written says so after its lead.
+  // A rebuild that changes the shape says it as a change of the method does.
+  const methodAsked =
+    args.method ?? (rebuild?.changed.includes('method') ? args.rebuild?.method : undefined)
+  const methodLine = (requested: PresetId): string =>
+    methodChangeSummary({
+      requested,
+      reason: position.reason,
+      weeks: shape?.weeks ?? 0,
+      from: shape?.from ?? currentMonday,
+      held: heldWeek !== null,
+    })
+  // A rebuild from today leads with one sentence for each option it changed, then the count of
+  // week-level changes.
+  const rebuildLead = (): string => {
+    if (rebuild === null || args.rebuild === undefined) return describeChanges(changes)
+    if (rebuild.changed.length === 0) return rebuildNothingSummary()
+    const asked = args.rebuild
+    const has = (option: RebuildOption) => rebuild.changed.includes(option)
+    const lines = rebuildLines({
+      ...(has('strengthSessions') ? { strengthSessions: asked.strengthSessions } : {}),
+      ...(has('recoveryCycle')
+        ? { recoveryCycle: asked.recoveryCycle === 'auto' ? null : asked.recoveryCycle }
+        : {}),
+      ...(has('tidModel') ? { tidModel: asked.tidModel === 'polarized' ? 'polarized' : null } : {}),
+    })
+    if (has('loadAppetite')) lines.push(loadSettingSummary(loadPosition(input, state)))
+    if (methodAsked !== undefined && has('method')) lines.push(methodLine(methodAsked))
+    lines.push(describeChanges(changes))
+    return lines.join(' ')
+  }
   const lead =
     args.raise && rise !== null
       ? raiseSummary(rise)
       : args.race !== undefined
         ? raceChangeSummary(raceLine(args.race, draft.sessions))
-        : args.method !== undefined
-          ? methodChangeSummary({
-              requested: args.method,
-              reason: position.reason,
-              weeks: shape?.weeks ?? 0,
-              from: shape?.from ?? currentMonday,
-              held: heldWeek !== null,
-            })
-          : args.loadAppetite === undefined
-            ? describeChanges(changes)
-            : loadSettingSummary(loadPosition(input, state))
+        : rebuild !== null
+          ? rebuildLead()
+          : args.method !== undefined
+            ? methodLine(args.method)
+            : args.loadAppetite === undefined
+              ? describeChanges(changes)
+              : loadSettingSummary(loadPosition(input, state))
   const flip =
-    args.method === undefined && shape !== null
+    methodAsked === undefined && shape !== null
       ? methodFlipSummary({
           now: shape.now,
           reason: position.reason,
@@ -1129,20 +1227,23 @@ export async function computeReplan(deps: Deps, args: ReplanArgs): Promise<Repla
     input: { goal: input.goal },
     today,
     headRevisionId,
-    options,
+    options: storedOptions,
+    rebuilt: rebuild === null ? null : rebuild.changed,
     setting:
-      args.loadAppetite === undefined && args.method === undefined
-        ? null
-        : {
-            ...(args.loadAppetite === undefined
-              ? {}
-              : {
-                  loadAppetite: { before: stored.loadAppetite ?? null, after: args.loadAppetite },
-                }),
-            ...(args.method === undefined
-              ? {}
-              : { method: { before: stored.method ?? null, after: args.method } }),
-          },
+      rebuild !== null
+        ? rebuild.setting
+        : args.loadAppetite === undefined && args.method === undefined
+          ? null
+          : {
+              ...(args.loadAppetite === undefined
+                ? {}
+                : {
+                    loadAppetite: { before: stored.loadAppetite ?? null, after: args.loadAppetite },
+                  }),
+              ...(args.method === undefined
+                ? {}
+                : { method: { before: stored.method ?? null, after: args.method } }),
+            },
     reason,
     // The scheduler asks for 'weekly' and nothing else does; a request never writes an automatic revision.
     auto: args.reason === 'weekly',
