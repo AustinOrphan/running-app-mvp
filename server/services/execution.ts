@@ -497,13 +497,16 @@ export async function assessSessionsQuietly(
  * Hands the runs linked to the runner's archived plans to the plan a restore brought back. An
  * activity fulfils one session in all, and the matcher skips one linked to an archived plan, so
  * without this the restored plan would read days run on another plan as not run. It reads no
- * archive day: every activity that is linked to a session of another archived plan (the plan just
- * archived or an older one), dated in the restored plan's span (its first week's Monday to its
- * last week's Sunday) is unlinked (`unlink`: the refusals and every other field stay). A link the
- * runner made by hand is carried as an owner link onto the restored plan's free session of the
- * same date and kind. The other moved runs go through `matchAndAssess` on the restored plan, which
- * also assesses the carried links; one it has no session for stays unlinked, so a session moved
- * onto its day later can claim it. A run dated outside the span stays where it is.
+ * archive day. The span is the restored plan's first to last session date (a plan generated
+ * mid-week has no session before that day). Every activity in it that is linked to a session of
+ * another archived plan (the plan just archived or an older one) is unlinked (`unlink`: the
+ * refusals and every other field stay). A link the runner made by hand is carried as an owner link
+ * onto the restored plan's free session of the same date and kind, and that session is assessed
+ * itself, since it may be more than a day from the run. The moved runs and every run in the span
+ * that no session holds go through `matchAndAssess` on the restored plan, which respects the
+ * refusals; one it has no session for stays free, so a session moved onto its day later, or a
+ * restore of the plan that placed it before, claims it. A run outside the span stays where it is.
+ * Nothing is written when the plan is no longer active.
  */
 export async function rehomeRuns(
   deps: Deps,
@@ -511,16 +514,33 @@ export async function rehomeRuns(
 ): Promise<void> {
   const { prisma } = deps
   const { userId } = args
-  const moved = await prisma.$transaction(
+  const { offered, carried } = await prisma.$transaction(
     async (tx) => {
-      const weeks = await tx.planWeek.findMany({
-        where: { planId: args.to.planId },
-        select: { weekStart: true },
-        orderBy: { weekStart: 'asc' },
+      const none = { offered: [] as string[], carried: [] as string[] }
+      const target = await tx.plan.findFirst({
+        where: { id: args.to.planId, userId },
+        select: { status: true },
       })
-      if (weeks.length === 0) return []
-      const first = weeks[0]!.weekStart
-      const last = addDays(weeks[weeks.length - 1]!.weekStart, 6)
+      if (target?.status !== 'active') return none
+      const [firstSession, lastSession] = await Promise.all([
+        tx.planSession.findFirst({
+          where: { planId: args.to.planId },
+          orderBy: { date: 'asc' },
+          select: { date: true },
+        }),
+        tx.planSession.findFirst({
+          where: { planId: args.to.planId },
+          orderBy: { date: 'desc' },
+          select: { date: true },
+        }),
+      ])
+      if (firstSession === null || lastSession === null) return none
+      const first = firstSession.date
+      const last = lastSession.date
+      const free = await tx.activity.findMany({
+        where: { userId, date: { gte: first, lte: last }, planSession: null },
+        select: { id: true },
+      })
       const rows = await tx.planSession.findMany({
         where: {
           plan: { userId, status: 'archived', id: { not: args.to.planId } },
@@ -529,7 +549,8 @@ export async function rehomeRuns(
         include: { activity: true },
         orderBy: [{ date: 'asc' }, { order: 'asc' }],
       })
-      const ids: string[] = []
+      const ids: string[] = free.map((a) => a.id)
+      const carriedIds: string[] = []
       for (const { activity, ...row } of rows) {
         if (activity === null || row.activityId === null) continue
         // A run the restored plan has no session for is freed too: left on an archived session the
@@ -546,19 +567,22 @@ export async function rehomeRuns(
           where: { id: paired.id, plan: { userId } },
           data: { activityId: row.activityId, linkSource: 'owner' },
         })
+        carriedIds.push(paired.id)
       }
-      return ids
+      return { offered: ids, carried: carriedIds }
     },
     { timeout: WRITE_TIMEOUT_MS },
   )
-  if (moved.length === 0) return
-  const ids = new Set(moved)
+  if (offered.length === 0) return
+  const ids = new Set(offered)
   const assessed = await matchAndAssess(
     deps,
     { userId, planId: args.to.planId, goalId: args.to.goalId, today: args.today },
     (a) => ids.has(a.id),
   )
   await refreshInsightsQuietly(deps, { userId, activityIds: assessed, today: args.today })
+  // A carried session may lie more than a day from its run, outside the matcher's window.
+  await assessSessionsQuietly(deps, { userId, sessionIds: carried, today: args.today })
 }
 
 /**
