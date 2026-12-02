@@ -102,9 +102,9 @@ test('choose three run days on a 10 km goal, see it on the Plan page and in the 
   await drawer.getByRole('button', { name: 'Close' }).click()
   await expect(drawer).toBeHidden()
 
-  // Regenerate plan starts from the shape the plan has.
-  await page.getByRole('button', { name: 'Regenerate plan' }).click()
-  const sheet = page.getByRole('dialog', { name: 'Regenerate plan' })
+  // Rebuild from today starts from the shape the plan has.
+  await page.getByRole('button', { name: 'Rebuild from today' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Rebuild from today' })
   await expect(sheet.getByRole('radio', { name: 'Three run days a week' })).toBeChecked()
   await sheet.getByRole('button', { name: 'Close' }).click()
   await expect(sheet).toBeHidden()
