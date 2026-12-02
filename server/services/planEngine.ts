@@ -265,20 +265,21 @@ export function failedChecklist(checklist: ChecklistResult[]): HttpError | null 
 }
 
 /**
- * Runs `buildPlan`, the checklist, persists plan, weeks, sessions and one revision: 'generate', or
- * 'goal-switch' when Make active builds the plan for another goal. Nothing is written unless the
- * plan passes the checklist, so a refusal leaves the goals and the current plan as they were.
+ * Draws a new plan for a goal and writes nothing to a plan, a goal or the revision log: the goal's
+ * checks, the engine input and `buildPlan`. The one place a generate and its preview start from, so
+ * that they cannot disagree. A draft that fails the checklist is returned, not thrown; the one
+ * outside read it makes is the climate of a never-filled cell (`ensureClimate`, 8 s at most, a cache
+ * and no plan state).
  */
-export async function generateEnginePlan(
+export async function draftEnginePlan(
   deps: Deps,
   args: {
     userId: string
     goalId: string
     today: string
     options?: EngineInput['options']
-    reason?: Extract<PlanRevisionReason, 'generate' | 'goal-switch'>
   },
-): Promise<PlanWithSessions> {
+) {
   const { prisma } = deps
   const { userId, today } = args
   const goal = await prisma.goal.findFirst({ where: { id: args.goalId, userId } })
@@ -306,7 +307,27 @@ export async function generateEnginePlan(
   // 10.5): a gut condition or an opt-out builds the plan without the block.
   const options = await withGutTrainingOption(prisma, userId, args.options ?? {})
   const input = await gatherEngineInput(deps, { ...args, options })
-  const draft = buildPlan(input)
+  return { goal, options, input, draft: buildPlan(input) }
+}
+
+/**
+ * Runs `buildPlan`, the checklist, persists plan, weeks, sessions and one revision: 'generate', or
+ * 'goal-switch' when Make active builds the plan for another goal. Nothing is written unless the
+ * plan passes the checklist, so a refusal leaves the goals and the current plan as they were.
+ */
+export async function generateEnginePlan(
+  deps: Deps,
+  args: {
+    userId: string
+    goalId: string
+    today: string
+    options?: EngineInput['options']
+    reason?: Extract<PlanRevisionReason, 'generate' | 'goal-switch'>
+  },
+): Promise<PlanWithSessions> {
+  const { prisma } = deps
+  const { userId, today } = args
+  const { goal, options, input, draft } = await draftEnginePlan(deps, args)
   const blocked = failedChecklist(draft.checklist)
   if (blocked) throw blocked
 

@@ -14,7 +14,9 @@
 // `adjust` action: its guards are part of the preview and a blocking one refuses the commit.
 import { createHash } from 'node:crypto'
 import { changesSummary, stalePreviewMessage } from '../../shared/copy/revision.ts'
+import { mondayOf } from '../../shared/dates.ts'
 import { diffPlans } from '../../shared/engine/diff.ts'
+import { plannedMinOf } from '../../shared/engine/limits.ts'
 import type { EngineWarning, LoadAppetite, PresetId } from '../../shared/engine/types.ts'
 import type {
   AdjustResult,
@@ -29,6 +31,8 @@ import type {
   PlanRevisionView,
   PlanSession,
   RaiseResult,
+  RebuildWeekFigures,
+  RebuildWeekRow,
   RunMinutes,
   UndoReason,
   UndoResult,
@@ -117,6 +121,59 @@ export function canonicalJson(value: unknown): string {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) return item
     return Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
   })
+}
+
+type WeekLike = {
+  weekStart: string
+  phase: string
+  isRecovery: boolean
+  targetRunMin: number
+  longRunMin: number
+  runDays: number
+  qualitySessions: number
+  strengthSessions: number
+  flags: string[]
+}
+
+const figuresOf = (week: WeekLike): RebuildWeekFigures => ({
+  phase: week.phase,
+  isRecovery: week.isRecovery,
+  targetRunMin: plannedMinOf(week),
+  longRunMin: week.longRunMin,
+  runDays: week.runDays,
+  qualitySessions: week.qualitySessions,
+  strengthSessions: week.strengthSessions,
+  strengthBlock: week.flags.includes('strength-block'),
+})
+
+/**
+ * The weeks from the current one whose figures differ between two plans, a side null for a week the
+ * plan does not have; the others are only counted. Read by the preview of a new plan
+ * (`generatePreview.ts`), and by any later preview that shows weeks side by side.
+ */
+export function compareWeeks(
+  before: readonly WeekLike[],
+  after: readonly WeekLike[],
+  today: string,
+): { weeks: RebuildWeekRow[]; unchangedWeeks: number } {
+  const monday = mondayOf(today)
+  const figures = (list: readonly WeekLike[]) =>
+    new Map(
+      list
+        .filter((week) => week.weekStart >= monday)
+        .map((week) => [week.weekStart, figuresOf(week)] as const),
+    )
+  const was = figures(before)
+  const now = figures(after)
+  const weeks: RebuildWeekRow[] = []
+  let unchangedWeeks = 0
+  for (const weekStart of [...new Set([...was.keys(), ...now.keys()])].sort()) {
+    const a = was.get(weekStart) ?? null
+    const b = now.get(weekStart) ?? null
+    if (JSON.stringify(a) === JSON.stringify(b)) unchangedWeeks += 1
+    else weeks.push({ weekStart, before: a, after: b })
+  }
+  return { weeks, unchangedWeeks }
 }
 
 function previewHash(parts: {

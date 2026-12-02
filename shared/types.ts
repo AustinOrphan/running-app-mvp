@@ -1164,6 +1164,57 @@ export type PlanAdjustment =
   | { type: 'shorten'; durationMin: number }
   | { type: 'skip' }
   | { type: 'restore' }
+/** What a week reads as, for the before and after columns of a plan preview. */
+export interface RebuildWeekFigures {
+  phase: string
+  isRecovery: boolean
+  /** The week's running minutes, as the plan states them. */
+  targetRunMin: number
+  longRunMin: number
+  runDays: number
+  qualitySessions: number
+  strengthSessions: number
+  /** Whether the week is in the strength block (`strength-block`), whatever the sessions it asks for. */
+  strengthBlock: boolean
+}
+/** One week of a plan preview; a side is null for a week the plan does not have on that side. */
+export interface RebuildWeekRow {
+  weekStart: string
+  before: RebuildWeekFigures | null
+  after: RebuildWeekFigures | null
+}
+/**
+ * What `POST /api/plan/generate/preview` answers: the new plan a generate would build, read against
+ * the plan in force from the current week on, and what the new plan replaces. Nothing is written.
+ * The plan it replaces is archived by the generate, and `replaces.planId` is the one the restore
+ * offer (`POST /api/plan/archived/:id/restore`) brings back, so the undo of a generate is the
+ * restore of that plan. `hash` goes back as `expectHash` with the generate.
+ */
+export interface GeneratePreview {
+  goalId: string
+  goalName: string
+  summary: string
+  weeks: RebuildWeekRow[]
+  unchangedWeeks: number
+  /** The plan a generate archives; null when the runner has no plan. */
+  replaces: {
+    planId: string
+    goalName: string
+    sameGoal: boolean
+    weeks: number
+    /** Sessions of that plan already run and linked to an activity: they stay with the archived plan. */
+    runsLinked: number
+    /** Weeks from the current one on whose target the runner set by hand: not carried over. */
+    editedWeeks: number
+    /** Sessions from today on that the runner moved, shortened, swapped or skipped: not carried over. */
+    editedSessions: number
+  } | null
+  warnings: EngineWarning[]
+  blocked: boolean
+  reasons: UndoReason[]
+  hash: string
+  today: string
+}
 /**
  * What `POST /api/plan/preview` takes and `computeAction` builds (design 4.2). A discriminated
  * union on `type`: phase 3a adds adjust (E5-6) and the rest-window actions (E5-5) to it, each with
