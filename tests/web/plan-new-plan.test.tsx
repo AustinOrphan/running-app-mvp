@@ -42,6 +42,8 @@ const halfGoal = {
   distanceM: 21098,
 } as Goal
 
+/** The toast of a plan that can be brought back: it holds with Undo until dismissed. */
+const UNDO_TOAST = 'New plan built. The old plan can also be brought back later from Goals.'
 const HASH = 'a'.repeat(64)
 const NEWER = 'b'.repeat(64)
 
@@ -52,6 +54,8 @@ const replaces = (over: Partial<Replaces> = {}): Replaces => ({
   goalName: 'Spring half',
   sameGoal: true,
   weeks: 10,
+  restorable: true,
+  restoreReason: null,
   runsLinked: 0,
   editedWeeks: 0,
   editedSessions: 0,
@@ -205,6 +209,23 @@ describe('The new-plan form, the preview', () => {
     expectCleanCopy(dialog)
   })
 
+  test('a replaced plan that cannot be restored is kept but not offered back, with the reason', async () => {
+    const reason = 'The goal is finished or dropped, so its plan cannot be restored.'
+    const { dialog } = await previewOverPlan({
+      'POST /api/plan/generate/preview': () =>
+        makeGeneratePreview({
+          replaces: replaces({ restorable: false, restoreReason: reason }),
+        }),
+    })
+    expect(
+      within(dialog).getByText(
+        `The current plan is kept as archived, but it cannot be brought back. ${reason}`,
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText(/Undo or Goals brings it back/)).toBeNull()
+    expectCleanCopy(dialog)
+  })
+
   test('a draft the plan checks refuse shows the reason and cannot be generated', async () => {
     const { dialog } = await previewOverPlan({
       'POST /api/plan/generate/preview': () =>
@@ -248,18 +269,19 @@ describe('The new-plan form, a stale preview', () => {
     })
 
     await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
-    expect(
-      await within(dialog).findByText(
-        'The plan changed while you were reading. This is the new preview.',
-      ),
-    ).toBeInTheDocument()
+    // the notice is announced, and focus moves to the step heading
+    const notice = await within(dialog).findByText(
+      'The plan changed while you were reading. This is the new preview.',
+    )
+    expect(notice).toHaveAttribute('role', 'status')
+    expect(within(dialog).getByRole('heading', { name: 'What this plan changes' })).toHaveFocus()
     expect(
       within(dialog).getByText('A new plan for Spring half: 3 weeks, 12 sessions.'),
     ).toBeInTheDocument()
-    expect(screen.queryByText('New plan built')).not.toBeInTheDocument()
+    expect(screen.queryByText(/New plan built/)).not.toBeInTheDocument()
 
     await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
-    expect(await screen.findByText('New plan built')).toBeInTheDocument()
+    expect(await screen.findByText(UNDO_TOAST)).toBeInTheDocument()
     const generates = calls.filter((c) => c.url === '/api/plan/generate')
     expect(generates.map((c) => (c.body as { expectHash: string }).expectHash)).toEqual([
       HASH,
@@ -283,11 +305,13 @@ describe('The new-plan form, Undo', () => {
     })
 
     await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
-    expect(await screen.findByText('New plan built')).toBeInTheDocument()
+    expect(await screen.findByText(UNDO_TOAST)).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: 'Start a new plan' })).not.toBeInTheDocument()
     })
 
+    // the toast holds until it is dismissed, and Dismiss is a button the keyboard reaches
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeEnabled()
     await user.click(await screen.findByRole('button', { name: 'Undo' }))
     expect(await screen.findByText('Previous plan restored')).toBeInTheDocument()
     expect(restored).toBe(true)

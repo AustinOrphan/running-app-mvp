@@ -1184,6 +1184,10 @@ export interface GeneratePreview {
     goalName: string
     sameGoal: boolean
     weeks: number
+    /** Whether the archived plan can be brought back (the rule of the restore itself). */
+    restorable: boolean
+    /** Why it cannot, in words, when `restorable` is false. */
+    restoreReason: string | null
     /** Sessions of that plan already run and linked to an activity: they stay with the archived plan. */
     runsLinked: number
     /** Weeks from the current one on whose target the runner set by hand: not carried over. */

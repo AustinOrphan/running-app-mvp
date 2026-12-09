@@ -6,13 +6,7 @@ import type { Goal, PlanNoticeView, UserSettings } from '../../shared/types.ts'
 import { PlanPage } from '../../web/pages/PlanPage.tsx'
 import { makeProfile } from './plan-fixtures.ts'
 import { makeToday } from './today-fixtures.ts'
-import {
-  expectCleanCopy,
-  mockApi,
-  previewAndGenerate,
-  renderWithProviders,
-  type MockRoutes,
-} from './helpers.tsx'
+import { expectCleanCopy, mockApi, renderWithProviders, type MockRoutes } from './helpers.tsx'
 
 const settings: UserSettings = {
   email: 'runner@example.com',
@@ -152,7 +146,8 @@ describe('the health notice on the Plan page', () => {
     let notice: PlanNoticeView = { ...unconfirmed, required: false }
     mockApi(
       planRoutes(() => notice, {
-        'POST /api/plan/generate': () => {
+        // the server's gate answers the preview, which is where a first plan is asked for
+        'POST /api/plan/generate/preview': () => {
           notice = unconfirmed
           return {
             status: 409,
@@ -169,7 +164,7 @@ describe('the health notice on the Plan page', () => {
     )
     renderWithProviders(<PlanPage />)
 
-    await previewAndGenerate(user)
+    await user.click(await screen.findByRole('button', { name: 'Preview' }))
     expect(await screen.findByRole('heading', { name: 'Before your first plan' })).toBeVisible()
   })
 })

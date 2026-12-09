@@ -29,6 +29,12 @@ export const NEW_PLAN_TEMPLATES = {
     { goal: 'text', weeks: 'text' },
   ),
   'new-plan.replaces.kept': tpl('The current plan is kept, and Undo or Goals brings it back.'),
+  'new-plan.replaces.kept-blocked': tpl(
+    'The current plan is kept as archived, but it cannot be brought back. {reason}',
+    { reason: 'text' },
+    // the reason is a finished sentence of its own (`restoreBlockText`)
+    { shape: 'label' },
+  ),
   'new-plan.replaces.runs': tpl('Runs already linked to the current plan stay with it: {n}.', {
     n: 'count',
   }),
@@ -36,6 +42,11 @@ export const NEW_PLAN_TEMPLATES = {
 
   // The result.
   'new-plan.built': tpl('New plan built', {}, { shape: 'label' }),
+  'new-plan.built-undo': tpl(
+    'New plan built. The old plan can also be brought back later from Goals.',
+    {},
+    { shape: 'label' },
+  ),
   'new-plan.undo': tpl('Undo', {}, { shape: 'label' }),
   'new-plan.restored': tpl('Previous plan restored', {}, { shape: 'label' }),
   'new-plan.restore-failed': tpl(
@@ -58,6 +69,8 @@ export interface NewPlanReplaces {
   goalName: string
   sameGoal: boolean
   weeks: number
+  restorable: boolean
+  restoreReason: string | null
   runsLinked: number
   editedWeeks: number
   editedSessions: number
@@ -76,7 +89,13 @@ export function newPlanReplacesLines(replaces: NewPlanReplaces | null): string[]
       { goal: replaces.goalName, weeks: plural(replaces.weeks, 'week') },
       'km',
     ),
-    newPlanText('new-plan.replaces.kept'),
+    replaces.restorable
+      ? newPlanText('new-plan.replaces.kept')
+      : render(
+          NEW_PLAN_TEMPLATES['new-plan.replaces.kept-blocked'],
+          { reason: replaces.restoreReason ?? '' },
+          'km',
+        ),
   ]
   if (replaces.runsLinked > 0) {
     lines.push(

@@ -300,10 +300,18 @@ function GenerateForm({
   }
 
   // The preview's heading takes focus when the Preview button that held it goes.
+  // It takes focus again when a newer preview is swapped in (`swaps`), and the form's first field
+  // when "Change settings" brings the form back (`backs`), so the keyboard never lands on nothing.
   const stepShown = shown !== null
+  const [swaps, setSwaps] = useState(0)
+  const [backs, setBacks] = useState(0)
+  const formRef = useRef<HTMLFormElement>(null)
   useEffect(() => {
     if (stepShown) heading.current?.focus()
-  }, [stepShown])
+  }, [stepShown, swaps])
+  useEffect(() => {
+    if (backs > 0) formRef.current?.querySelector<HTMLElement>('select, input, button')?.focus()
+  }, [backs])
 
   /** Undo of a generate: the plan it replaced comes back through the restore of the archive. */
   function undo(planId: string) {
@@ -328,10 +336,12 @@ function GenerateForm({
     }
     const archived = await fetchArchivedPlans(queryClient).catch(() => [])
     const restorable = archived.some((p) => p.id === replaces.planId && p.restorable)
+    // With Undo the toast stays until it is dismissed or the page changes: a timer would race it.
     toast.show(
-      newPlanText('new-plan.built'),
+      newPlanText(restorable ? 'new-plan.built-undo' : 'new-plan.built'),
       restorable
         ? {
+            sticky: true,
             action: {
               label: newPlanText('new-plan.undo'),
               onClick: () => {
@@ -363,6 +373,7 @@ function GenerateForm({
             // that says so, and the runner confirms again.
             setShown({ made: outcome.preview as unknown as GeneratePreview, request })
             setNotice(stalePreviewLine(units))
+            setSwaps((n) => n + 1)
           } else if (outcome.kind === 'offline') {
             setFormError(offlineLine(units))
           } else {
@@ -383,7 +394,11 @@ function GenerateForm({
             {newPlanText('new-plan.preview-heading')}
           </h3>
         </div>
-        {notice !== null ? <p className={styles.explain}>{notice}</p> : null}
+        {notice !== null ? (
+          <p role="status" className={styles.explain}>
+            {notice}
+          </p>
+        ) : null}
         <p className={styles.explain}>{made.summary}</p>
         {newPlanReplacesLines(made.replaces).map((line) => (
           <p key={line} className={styles.muted}>
@@ -419,6 +434,7 @@ function GenerateForm({
               setShown(null)
               setNotice(null)
               setFormError(null)
+              setBacks((n) => n + 1)
             }}
           >
             {newPlanText('new-plan.change')}
@@ -437,7 +453,7 @@ function GenerateForm({
   }
 
   return (
-    <form className={styles.form} onSubmit={submit} noValidate>
+    <form ref={formRef} className={styles.form} onSubmit={submit} noValidate>
       <Field
         label="Goal"
         error={errors.goalId}

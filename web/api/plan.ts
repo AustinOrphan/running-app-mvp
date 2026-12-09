@@ -463,9 +463,13 @@ export function useGeneratePlan() {
  * invalidates nothing.
  */
 export function useGeneratePreview() {
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (request: Omit<GeneratePlanRequest, 'expectHash'>) =>
       api<GeneratePreview>('POST', '/plan/generate/preview', request),
+    // The server's gate (FS1) answers the preview too: a refused first plan reads the notice
+    // again, and the plan page turns into the notice.
+    onError: () => queryClient.invalidateQueries({ queryKey: [keys.planNotice] }),
   })
 }
 
