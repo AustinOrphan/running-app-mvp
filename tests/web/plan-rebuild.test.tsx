@@ -8,6 +8,7 @@ import {
   activityPage,
   expectCleanCopy,
   mockApi,
+  previewAndGenerate,
   renderWithProviders,
   type MockRoutes,
 } from './helpers.tsx'
@@ -492,7 +493,7 @@ describe('Rebuild from today, a new plan', () => {
     expect(within(form).getByRole('link', { name: 'Goals' })).toHaveAttribute('href', '/goals')
     // the form starts from what the plan reads now, as the rebuild does
     checked(within(form).getByRole('radiogroup', { name: 'Strength sessions a week' }), '1')
-    await user.click(within(form).getByRole('button', { name: 'Generate plan' }))
+    await previewAndGenerate(user, within(form))
     await waitFor(() => {
       expect(calls.some((c) => c.method === 'POST' && c.url === '/api/plan/generate')).toBe(true)
     })

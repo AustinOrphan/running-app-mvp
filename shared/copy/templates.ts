@@ -33,6 +33,7 @@ import { PAGE_TEMPLATES, PROVIDER_TEMPLATES } from './pageCopy.ts'
 import { PLAN_NOTICE_TEMPLATES } from './planNotice.ts'
 import { PLAN_STRIP_TEMPLATES } from './planStrip.ts'
 import { RACE_ESTIMATE_TEMPLATES } from './raceEstimate.ts'
+import { NEW_PLAN_TEMPLATES } from './newPlan.ts'
 import { NIGHT_START_TEMPLATES } from './nightStart.ts'
 import { RACE_HEAT_TEMPLATES } from './raceHeat.ts'
 import { RACE_PLAN_TEMPLATES } from './racePlan.ts'
@@ -119,6 +120,7 @@ export const TEMPLATES = {
   ...REVIEW_PREFILL_TEMPLATES,
   ...RAISE_TEMPLATES,
   ...REBUILD_TEMPLATES,
+  ...NEW_PLAN_TEMPLATES,
   ...PLAN_STRIP_TEMPLATES,
   ...STRENGTH_PAGE_TEMPLATES,
   ...STRENGTH_REVIEW_TEMPLATES,

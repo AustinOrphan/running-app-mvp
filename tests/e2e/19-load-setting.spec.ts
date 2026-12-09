@@ -74,8 +74,9 @@ test('choose Standard on the form, see it on the Plan page, and keep it through 
 
   // Generate at Steady first (the default), to see the start the setting changes.
   await load.getByRole('radio', { name: 'Steady' }).click()
+  await page.getByRole('button', { name: 'Preview' }).click()
   await page.getByRole('button', { name: 'Generate plan' }).click()
-  await expect(toast(page, 'Plan generated')).toBeVisible()
+  await expect(toast(page, 'New plan built')).toBeVisible()
   const panel = page.getByRole('region', { name: 'Load setting' })
   await expect(panel.getByText('Steady', { exact: true })).toBeVisible()
   const steady = (await api.get('/plan')) as PlanWithSessions

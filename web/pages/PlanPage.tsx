@@ -15,18 +15,23 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { hasRacePlan, useRacePlan } from '../api/race.ts'
 import { usePhoneCopy } from '../components/today/phoneCopy.ts'
 import { planRaceContextText, raceOpenText } from '../../shared/copy/racePlan.ts'
-import { fieldErrors } from '../api/client.ts'
+import { ApiError, fieldErrors } from '../api/client.ts'
 import { ruleTarget, type WhyTarget } from '../api/explain.ts'
 import { useDisruptions } from '../api/disruptions.ts'
 import { useGoals } from '../api/goals.ts'
 import { ErrorState } from '../components/ErrorState.tsx'
 import { combineQueries, useLoadView } from '../components/loadView.ts'
 import { useProfile } from '../api/profile.ts'
+import { useQueryClient } from '@tanstack/react-query'
 import {
+  commitFailure,
+  fetchArchivedPlans,
   useGeneratePlan,
+  useGeneratePreview,
   useMarkRevisionsSeen,
   usePlan,
   usePlanRevisions,
+  useRestorePlan,
   useUpdatePlanWeek,
   type GeneratePlanRequest,
   type PlanWeekPatch,
@@ -35,7 +40,7 @@ import { useSettings } from '../api/settings.ts'
 import { useRunnerToday, useToday } from '../api/today.ts'
 import { useWeeks } from '../api/weeks.ts'
 import { useWristStatus, weekZipHref } from '../api/wrist.ts'
-import type { PlanRevisionView } from '../../shared/types.ts'
+import type { GeneratePreview, PlanRevisionView } from '../../shared/types.ts'
 import { Button } from '../components/Button.tsx'
 import { useOnline } from '../components/useOnline.ts'
 import { EmptyPreview, EmptyState } from '../components/EmptyState.tsx'
@@ -46,6 +51,7 @@ import { Field, Input, Select, Textarea } from '../components/Field.tsx'
 import { LoadField } from '../components/LoadField.tsx'
 import { PageHeader } from '../components/PageHeader.tsx'
 import { PlanShapeField } from '../components/PlanShapeField.tsx'
+import { RebuildWeeksTable } from '../components/RebuildWeeksTable.tsx'
 import { Segmented } from '../components/Segmented.tsx'
 import { SeasonStrip } from '../components/SeasonStrip.tsx'
 import { SessionSheet, sessionSummary } from '../components/SessionSheet.tsx'
@@ -105,7 +111,9 @@ import {
   planShapeWhyRules,
 } from '../../shared/copy/method.ts'
 import { overshootNote, plannedBaselineLine } from '../../shared/copy/overshoot.ts'
+import { newPlanReplacesLines, newPlanText } from '../../shared/copy/newPlan.ts'
 import { rebuildText } from '../../shared/copy/rebuild.ts'
+import { offlineLine, stalePreviewLine } from '../../shared/copy/windowView.ts'
 import { newMarker } from '../../shared/copy/revisionView.ts'
 import { sessionStatusLabel } from '../../shared/copy/sessionStatus.ts'
 import { fileRefusalSentence, weekLinkLabel } from '../../shared/copy/workouts.ts'
@@ -219,8 +227,12 @@ function GenerateForm({
   onDone,
 }: GenerateFormProps) {
   const toast = useToast()
+  const queryClient = useQueryClient()
   const generate = useGeneratePlan()
+  const previewPlan = useGeneratePreview()
+  const restore = useRestorePlan()
   const profile = useProfile()
+  const units = useSettings().data?.units ?? 'mi'
   const preferred =
     goals.find((g) => g.id === initialGoalId) ?? goals.find((g) => g.isActive) ?? goals[0]
   const [goalId, setGoalId] = useState(preferred?.id ?? '')
@@ -237,6 +249,14 @@ function GenerateForm({
   const [polarized, setPolarized] = useState<'off' | 'on'>('off')
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
+  // The preview step: what the settings above would build and replace, and the request it was
+  // made for. Null while the runner is still choosing; a generate sends the preview's hash.
+  const [shown, setShown] = useState<{
+    made: GeneratePreview
+    request: GeneratePlanRequest
+  } | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const chosen = goals.find((g) => g.id === goalId)
   // The polarized model is offered for 5 to 10 km goals only.
   const distanceClass = chosen?.distanceM != null ? distanceClassOf(chosen.distanceM) : null
@@ -261,20 +281,159 @@ function GenerateForm({
     }
     setErrors({})
     setFormError(null)
+    setNotice(null)
 
-    generate.mutate(request, {
-      onSuccess: () => {
-        toast.show('Plan generated')
-        onDone?.()
+    previewPlan.mutate(request, {
+      onSuccess: (made) => {
+        setShown({ made, request })
       },
       onError: (err) => {
         const fromServer = fieldErrors(err)
         setErrors(fromServer)
         if (!('goalId' in fromServer)) {
-          setFormError(err.message)
+          setFormError(
+            err instanceof ApiError && err.status === 0 ? offlineLine(units) : err.message,
+          )
         }
       },
     })
+  }
+
+  // The preview's heading takes focus when the Preview button that held it goes.
+  const stepShown = shown !== null
+  useEffect(() => {
+    if (stepShown) heading.current?.focus()
+  }, [stepShown])
+
+  /** Undo of a generate: the plan it replaced comes back through the restore of the archive. */
+  function undo(planId: string) {
+    restore.mutateAsync(planId).then(
+      (result) => {
+        toast.show(result.message ?? newPlanText('new-plan.restored'))
+      },
+      () => {
+        toast.show(newPlanText('new-plan.restore-failed'))
+      },
+    )
+  }
+
+  /**
+   * The toast after a plan is built. Undo is offered only when the plan it replaced is in the list
+   * of plans that can be restored; otherwise the toast has no Undo and the Goals page keeps its note.
+   */
+  async function announceBuilt(replaces: GeneratePreview['replaces']) {
+    if (replaces === null) {
+      toast.show(newPlanText('new-plan.built'))
+      return
+    }
+    const archived = await fetchArchivedPlans(queryClient).catch(() => [])
+    const restorable = archived.some((p) => p.id === replaces.planId && p.restorable)
+    toast.show(
+      newPlanText('new-plan.built'),
+      restorable
+        ? {
+            action: {
+              label: newPlanText('new-plan.undo'),
+              onClick: () => {
+                undo(replaces.planId)
+              },
+            },
+          }
+        : undefined,
+    )
+  }
+
+  function confirm() {
+    if (shown === null || shown.made.blocked) return
+    const { made, request } = shown
+    setFormError(null)
+    setNotice(null)
+    generate.mutate(
+      { ...request, expectHash: made.hash },
+      {
+        onSuccess: () => {
+          void announceBuilt(made.replaces)
+          setShown(null)
+          onDone?.()
+        },
+        onError: (err) => {
+          const outcome = commitFailure(err)
+          if (outcome.kind === 'stale') {
+            // The plan moved since the preview: the newer one replaces it on screen, with a line
+            // that says so, and the runner confirms again.
+            setShown({ made: outcome.preview as unknown as GeneratePreview, request })
+            setNotice(stalePreviewLine(units))
+          } else if (outcome.kind === 'offline') {
+            setFormError(offlineLine(units))
+          } else {
+            setFormError(outcome.message)
+          }
+        },
+      },
+    )
+  }
+
+  if (shown !== null) {
+    const { made } = shown
+    const warnings = groupWarnings(made.warnings, units).map((group) => group.summary)
+    return (
+      <div className={styles.form}>
+        <div role="status">
+          <h3 ref={heading} tabIndex={-1} className={styles.stepHeading}>
+            {newPlanText('new-plan.preview-heading')}
+          </h3>
+        </div>
+        {notice !== null ? <p className={styles.explain}>{notice}</p> : null}
+        <p className={styles.explain}>{made.summary}</p>
+        {newPlanReplacesLines(made.replaces).map((line) => (
+          <p key={line} className={styles.muted}>
+            {line}
+          </p>
+        ))}
+        {warnings.map((line) => (
+          <p key={line} className={styles.muted}>
+            {line}
+          </p>
+        ))}
+        {made.reasons.map((reason) => (
+          <p key={reason.message} role="alert" className={styles.error}>
+            {reason.message}
+          </p>
+        ))}
+        <RebuildWeeksTable
+          rows={made.weeks}
+          unchanged={made.unchangedWeeks}
+          diffEmpty={false}
+          heading={newPlanText('new-plan.weeks-heading')}
+        />
+        {formError !== null ? (
+          <p role="alert" className={styles.error}>
+            {formError}
+          </p>
+        ) : null}
+        <div className={styles.actions}>
+          <Button
+            variant="quiet"
+            disabled={generate.isPending}
+            onClick={() => {
+              setShown(null)
+              setNotice(null)
+              setFormError(null)
+            }}
+          >
+            {newPlanText('new-plan.change')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={made.blocked}
+            loading={generate.isPending}
+            onClick={confirm}
+          >
+            {newPlanText('new-plan.generate')}
+          </Button>
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -331,8 +490,8 @@ function GenerateForm({
         </p>
       ) : null}
       <div>
-        <Button type="submit" variant="primary" loading={generate.isPending}>
-          Generate plan
+        <Button type="submit" variant="primary" loading={previewPlan.isPending}>
+          {newPlanText('new-plan.preview')}
         </Button>
       </div>
     </form>

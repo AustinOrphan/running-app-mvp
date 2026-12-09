@@ -32,7 +32,7 @@ test('create a goal, activate it, generate a plan and edit one week with a note'
   // Plan
   await page.goto('/plan')
   await expect(page.getByText('No plan yet.').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Generate plan' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Preview' })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Before your first plan' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Open the official PAR-Q+ page' })).toHaveAttribute(
     'href',
@@ -40,8 +40,9 @@ test('create a goal, activate it, generate a plan and edit one week with a note'
   )
   await page.getByRole('checkbox', { name: 'I am 18 or older' }).check()
   await page.getByRole('button', { name: 'I have read this' }).click()
+  await page.getByRole('button', { name: 'Preview' }).click()
   await page.getByRole('button', { name: 'Generate plan' }).click()
-  await expect(toast(page, 'Plan generated')).toBeVisible()
+  await expect(toast(page, 'New plan built')).toBeVisible()
 
   const table = page.getByRole('table', { name: 'Weekly plan, target and actual run hours' })
   await expect(table).toBeVisible()

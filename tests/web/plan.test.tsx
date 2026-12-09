@@ -20,6 +20,7 @@ import {
   delayResponses,
   expectCleanCopy,
   mockApi,
+  previewAndGenerate,
   renderWithProviders,
   type MockRoutes,
 } from './helpers.tsx'
@@ -33,6 +34,8 @@ const settings: UserSettings = {
   showBodyWeight: false,
   hideMapEnds: true,
 }
+/** The hash of the default preview (`makeGeneratePreview`), which a generate sends back. */
+const HASH = 'a'.repeat(64)
 const START = '2026-12-28'
 const CURRENT_WEEK = '2027-01-11'
 
@@ -186,14 +189,14 @@ describe('Plan page', () => {
     expect(
       screen.queryByRole('radiogroup', { name: 'Polarized specific phase' }),
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Generate plan' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeInTheDocument()
     first.unmount()
 
     mockApi(routes(null, {}, []))
     renderWithProviders(<PlanPage />)
     const link = await screen.findByRole('link', { name: 'Add goal' })
     expect(link).toHaveAttribute('href', '/goals')
-    expect(screen.queryByRole('button', { name: 'Generate plan' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Preview' })).not.toBeInTheDocument()
   })
 
   test('generate posts { goalId, options } and shows the server validation message inline', async () => {
@@ -223,24 +226,28 @@ describe('Plan page', () => {
     )
     renderWithProviders(<PlanPage />)
 
-    await user.click(await screen.findByRole('button', { name: 'Generate plan' }))
+    await previewAndGenerate(user)
     expect(await screen.findByText('The goal date is in the past.')).toBeInTheDocument()
-    const first = calls.find((c) => c.method === 'POST')?.body as Record<string, unknown>
+    const first = calls.find((c) => c.url === '/api/plan/generate')?.body as Record<string, unknown>
     // the plan decides the cycle until the runner chooses one, so none is sent
     expect(first).toEqual({
       goalId: 'g1',
       options: { strengthSessions: 2, loadAppetite: 'steady' },
+      expectHash: HASH,
     })
 
+    // the refusal leaves the preview on screen; the settings are one step back
+    await user.click(screen.getByRole('button', { name: 'Change settings' }))
     await user.click(screen.getByRole('radio', { name: 'Every 3rd week' }))
     await user.click(screen.getByRole('radio', { name: '1' }))
-    await user.click(screen.getByRole('button', { name: 'Generate plan' }))
+    await previewAndGenerate(user)
     await waitFor(() => {
-      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2)
+      expect(calls.filter((c) => c.url === '/api/plan/generate')).toHaveLength(2)
     })
-    expect(calls.filter((c) => c.method === 'POST')[1]?.body).toEqual({
+    expect(calls.filter((c) => c.url === '/api/plan/generate')[1]?.body).toEqual({
       goalId: 'g1',
       options: { recoveryCycle: '2:1', strengthSessions: 1, loadAppetite: 'steady' },
+      expectHash: HASH,
     })
     expect(await screen.findByRole('button', { name: 'Regenerate plan' })).toBeInTheDocument()
   })
@@ -260,27 +267,35 @@ describe('Plan page', () => {
       'aria-checked',
       'true',
     )
-    await user.click(screen.getByRole('button', { name: 'Generate plan' }))
+    await previewAndGenerate(user)
     await waitFor(() => {
-      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+      expect(calls.filter((c) => c.url === '/api/plan/generate')).toHaveLength(1)
     })
-    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+    expect(calls.find((c) => c.url === '/api/plan/generate')?.body).toEqual({
       goalId: 'g1',
       options: { strengthSessions: 2, loadAppetite: 'steady' },
+      expectHash: HASH,
     })
 
-    await user.click(within(group).getByRole('radio', { name: 'On' }))
-    await user.click(screen.getByRole('button', { name: 'Generate plan' }))
+    // the form is drawn again after the generate, so the group is read again
+    await user.click(
+      within(screen.getByRole('radiogroup', { name: 'Polarized specific phase' })).getByRole(
+        'radio',
+        { name: 'On' },
+      ),
+    )
+    await previewAndGenerate(user)
     await waitFor(() => {
-      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2)
+      expect(calls.filter((c) => c.url === '/api/plan/generate')).toHaveLength(2)
     })
-    expect(calls.filter((c) => c.method === 'POST')[1]?.body).toEqual({
+    expect(calls.filter((c) => c.url === '/api/plan/generate')[1]?.body).toEqual({
       goalId: 'g1',
       options: {
         strengthSessions: 2,
         loadAppetite: 'steady',
         tidModel: 'polarized',
       },
+      expectHash: HASH,
     })
   })
 
@@ -652,13 +667,19 @@ describe('Plan page', () => {
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
 
     await user.click(within(dialog).getByRole('radio', { name: 'Every 3rd week' }))
-    await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
+    await previewAndGenerate(user, within(dialog))
     await waitFor(() => {
       expect(calls.some((c) => c.method === 'POST' && c.url === '/api/plan/generate')).toBe(true)
     })
-    expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+    // the preview was asked first, and the generate sends the hash it answered with
+    expect(calls.find((c) => c.url === '/api/plan/generate/preview')?.body).toEqual({
       goalId: 'g1',
       options: { recoveryCycle: '2:1', strengthSessions: 2, loadAppetite: 'steady' },
+    })
+    expect(calls.find((c) => c.url === '/api/plan/generate')?.body).toEqual({
+      goalId: 'g1',
+      options: { recoveryCycle: '2:1', strengthSessions: 2, loadAppetite: 'steady' },
+      expectHash: HASH,
     })
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -735,21 +756,23 @@ describe('Plan page, the load setting on the Generate form', () => {
       routes(null, { 'POST /api/plan/generate': () => ({ status: 201, body: makePlan() }) }),
     )
     renderWithProviders(<PlanPage />)
-    const group = await screen.findByRole('radiogroup', { name: 'Load' })
+    await screen.findByRole('radiogroup', { name: 'Load' })
+    // the form is drawn again after each generate, so the group is read again
+    const group = () => screen.getByRole('radiogroup', { name: 'Load' })
     const sent = () =>
       calls.filter((c) => c.method === 'POST' && c.url === '/api/plan/generate').map((c) => c.body)
 
-    await user.click(screen.getByRole('button', { name: 'Generate plan' }))
+    await previewAndGenerate(user)
     await waitFor(() => {
       expect(sent()).toHaveLength(1)
     })
-    await user.click(within(group).getByRole('radio', { name: 'Standard' }))
-    await user.click(screen.getByRole('button', { name: 'Generate plan' }))
+    await user.click(within(group()).getByRole('radio', { name: 'Standard' }))
+    await previewAndGenerate(user)
     await waitFor(() => {
       expect(sent()).toHaveLength(2)
     })
-    await user.click(within(group).getByRole('radio', { name: 'Upper band' }))
-    await user.click(screen.getByRole('button', { name: 'Generate plan' }))
+    await user.click(within(group()).getByRole('radio', { name: 'Upper band' }))
+    await previewAndGenerate(user)
     await waitFor(() => {
       expect(sent()).toHaveLength(3)
     })
@@ -757,6 +780,7 @@ describe('Plan page, the load setting on the Generate form', () => {
       (['steady', 'standard', 'upper'] as const).map((loadAppetite) => ({
         goalId: 'g1',
         options: { strengthSessions: 2, loadAppetite },
+        expectHash: HASH,
       })),
     )
   })
@@ -803,25 +827,27 @@ describe('Plan page, the recovery cycle on the Generate form', () => {
       routes(null, { 'POST /api/plan/generate': () => ({ status: 201, body: makePlan() }) }),
     )
     renderWithProviders(<PlanPage />)
-    const group = await screen.findByRole('radiogroup', { name: 'Easier week' })
+    await screen.findByRole('radiogroup', { name: 'Easier week' })
+    // the form is drawn again after each generate, so the group is read again
+    const group = () => screen.getByRole('radiogroup', { name: 'Easier week' })
     const sent = () =>
       calls
         .filter((c) => c.method === 'POST' && c.url === '/api/plan/generate')
         .map((c) => (c.body as { options: Record<string, unknown> }).options)
     const generate = async (count: number) => {
-      await user.click(screen.getByRole('button', { name: 'Generate plan' }))
+      await previewAndGenerate(user)
       await waitFor(() => {
         expect(sent()).toHaveLength(count)
       })
     }
 
     await generate(1)
-    await user.click(within(group).getByRole('radio', { name: 'Every 4th week' }))
+    await user.click(within(group()).getByRole('radio', { name: 'Every 4th week' }))
     await generate(2)
-    await user.click(within(group).getByRole('radio', { name: 'Every 3rd week' }))
+    await user.click(within(group()).getByRole('radio', { name: 'Every 3rd week' }))
     await generate(3)
     // going back to the plan's own decision takes the option out again
-    await user.click(within(group).getByRole('radio', { name: 'Plan decides' }))
+    await user.click(within(group()).getByRole('radio', { name: 'Plan decides' }))
     await generate(4)
 
     expect(sent().map((options) => options.recoveryCycle)).toEqual([
@@ -884,21 +910,23 @@ describe('Plan page, the plan shape on the Generate form', () => {
       routes(null, { 'POST /api/plan/generate': () => ({ status: 201, body: makePlan() }) }),
     )
     renderWithProviders(<PlanPage />)
-    const group = await screen.findByRole('radiogroup', { name: 'Plan shape' })
+    await screen.findByRole('radiogroup', { name: 'Plan shape' })
+    // the form is drawn again after each generate, so the group is read again
+    const group = () => screen.getByRole('radiogroup', { name: 'Plan shape' })
     const generate = async (count: number) => {
-      await user.click(screen.getByRole('button', { name: 'Generate plan' }))
+      await previewAndGenerate(user)
       await waitFor(() => {
         expect(sentOptions(calls)).toHaveLength(count)
       })
     }
 
     await generate(1)
-    await user.click(within(group).getByRole('radio', { name: 'Three run days a week' }))
+    await user.click(within(group()).getByRole('radio', { name: 'Three run days a week' }))
     await generate(2)
-    await user.click(within(group).getByRole('radio', { name: 'A longer base' }))
+    await user.click(within(group()).getByRole('radio', { name: 'A longer base' }))
     await generate(3)
     // going back to the plan's own shape takes the option out again
-    await user.click(within(group).getByRole('radio', { name: "The plan's own shape" }))
+    await user.click(within(group()).getByRole('radio', { name: "The plan's own shape" }))
     await generate(4)
 
     expect(sentOptions(calls).map((options) => options.method)).toEqual([
@@ -952,7 +980,7 @@ describe('Plan page, the plan shape on the Generate form', () => {
     await user.selectOptions(screen.getByLabelText('Goal'), 'g2')
     expect(within(group).getByRole('radio', { name: "The plan's own shape" })).toBeChecked()
     expect(within(group).getByRole('radio', { name: 'Three run days a week' })).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: 'Generate plan' }))
+    await previewAndGenerate(user)
     await waitFor(() => {
       expect(sentOptions(calls)).toHaveLength(1)
     })
@@ -960,7 +988,11 @@ describe('Plan page, the plan shape on the Generate form', () => {
 
     // back to a goal it is for: the pick is still there
     await user.selectOptions(screen.getByLabelText('Goal'), 'g1')
-    expect(within(group).getByRole('radio', { name: 'Three run days a week' })).toBeChecked()
+    expect(
+      within(screen.getByRole('radiogroup', { name: 'Plan shape' })).getByRole('radio', {
+        name: 'Three run days a week',
+      }),
+    ).toBeChecked()
   })
 
   test('a 10 km goal offers three run days', async () => {
@@ -1005,7 +1037,7 @@ describe('Plan page, the plan shape on the Generate form', () => {
     })
     expect(within(group).queryByText(/days open/)).not.toBeInTheDocument()
     await user.click(within(group).getByRole('radio', { name: 'Three run days a week' }))
-    await user.click(screen.getByRole('button', { name: 'Generate plan' }))
+    await previewAndGenerate(user)
     await waitFor(() => {
       expect(sentOptions(calls)).toHaveLength(1)
     })
