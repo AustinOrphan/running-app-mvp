@@ -101,7 +101,7 @@ describe('first action with no plan', () => {
       '/integrations',
     )
     // The form keeps its own one primary button.
-    expect(screen.getByRole('button', { name: 'Generate plan' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeInTheDocument()
   })
 
   test('a few runs under the floor: the goal is the primary action, with the level beside it, on both pages', async () => {

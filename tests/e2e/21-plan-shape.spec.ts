@@ -61,8 +61,9 @@ test('choose three run days on a 10 km goal, see it on the Plan page and in the 
 
   // Choose three run days and generate.
   await shape.getByRole('radio', { name: 'Three run days a week' }).check()
+  await page.getByRole('button', { name: 'Preview' }).click()
   await page.getByRole('button', { name: 'Generate plan' }).click()
-  await expect(toast(page, 'Plan generated')).toBeVisible()
+  await expect(toast(page, 'New plan built')).toBeVisible()
 
   // The plan carries the choice, and no week has more than three run days.
   const plan = (await api.get('/plan')) as PlanWithSessions
@@ -164,8 +165,9 @@ test('a marathon goal shows three run days disabled and offers the longer base',
 
   // The longer base is offered and reaches the plan; the Plan page names it.
   await shape.getByRole('radio', { name: 'A longer base' }).check()
+  await page.getByRole('button', { name: 'Preview' }).click()
   await page.getByRole('button', { name: 'Generate plan' }).click()
-  await expect(toast(page, 'Plan generated')).toBeVisible()
+  await expect(toast(page, 'New plan built')).toBeVisible()
   const plan = (await api.get('/plan')) as PlanWithSessions
   expect(plan.method?.requested).toBe('longer-base')
   const panel = page.getByRole('region', { name: 'Plan shape' })

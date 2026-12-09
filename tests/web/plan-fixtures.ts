@@ -3,6 +3,7 @@ import type {
   AthleteProfile,
   Availability,
   DisruptionView,
+  GeneratePreview,
   Plan,
   PlanDiff,
   PlanPreview,
@@ -371,6 +372,35 @@ export function makeRebuildFigures(over: Partial<RebuildWeekFigures> = {}): Rebu
  * recovery week and a strength count that drops, three weeks left as they are, and nothing from new
  * runs. `rebuild` overrides the facts.
  */
+/** What `POST /api/plan/generate/preview` answers: a new plan of two weeks, replacing nothing unless a test says so. */
+export function makeGeneratePreview(over: Partial<GeneratePreview> = {}): GeneratePreview {
+  return {
+    goalId: 'g1',
+    goalName: 'Spring half',
+    summary: 'A new plan for Spring half: 2 weeks, 8 sessions.',
+    weeks: [
+      {
+        weekStart: '2027-01-11',
+        before: null,
+        after: makeRebuildFigures({ targetRunMin: 240, longRunMin: 80 }),
+      },
+      {
+        weekStart: '2027-01-18',
+        before: null,
+        after: makeRebuildFigures({ targetRunMin: 270, longRunMin: 90 }),
+      },
+    ],
+    unchangedWeeks: 0,
+    replaces: null,
+    warnings: [],
+    blocked: false,
+    reasons: [],
+    hash: 'a'.repeat(64),
+    today: '2027-01-13',
+    ...over,
+  }
+}
+
 export function makeRebuildPreview(
   over: Partial<PlanPreview> = {},
   rebuild: Partial<RebuildFacts> = {},

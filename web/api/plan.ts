@@ -1,9 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useRef } from 'react'
 import type { EngineInput, LoadAppetite, PresetId } from '../../shared/engine/types.ts'
 import type {
   AdjustResult,
   ArchivedPlanView,
+  GeneratePreview,
   LoadSettingResult,
   MethodChangeResult,
   RaiseResult,
@@ -38,6 +39,8 @@ export interface GeneratePlanRequest {
   strengthPreference?: 0 | 1 | 2
   /** Version-2 engine options: recovery cycle, strength sessions, TID model, load setting, method preset. */
   options?: EngineInput['options']
+  /** The hash of the preview the runner read; a plan that moved since answers 409 `stale-preview`. */
+  expectHash?: string
 }
 
 export interface PlanWeekPatch {
@@ -451,6 +454,31 @@ export function useGeneratePlan() {
         [keys.plan, keys.reviews].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
       )
     },
+  })
+}
+
+/**
+ * What a generate would build and what it would replace (`POST /api/plan/generate/preview`): the
+ * weeks, the plan it archives and a hash to send back with the generate. It writes nothing, so it
+ * invalidates nothing.
+ */
+export function useGeneratePreview() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (request: Omit<GeneratePlanRequest, 'expectHash'>) =>
+      api<GeneratePreview>('POST', '/plan/generate/preview', request),
+    // The server's gate (FS1) answers the preview too: a refused first plan reads the notice
+    // again, and the plan page turns into the notice.
+    onError: () => queryClient.invalidateQueries({ queryKey: [keys.planNotice] }),
+  })
+}
+
+/** The newest archived plans, read afresh: the one a generate just replaced is among them. */
+export function fetchArchivedPlans(queryClient: QueryClient): Promise<ArchivedPlanView[]> {
+  return queryClient.fetchQuery({
+    queryKey: [keys.planArchived],
+    queryFn: () => api<ArchivedPlanView[]>('GET', '/plan/archived'),
+    staleTime: 0,
   })
 }
 

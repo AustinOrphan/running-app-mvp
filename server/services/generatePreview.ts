@@ -2,6 +2,7 @@
 // A new plan stays the way to follow another goal, and this is its preview: `draftEnginePlan` is
 // the code the generate itself starts from, so the weeks shown are the weeks written. The plan it
 // archives is the one the restore offer brings back, which is the undo.
+import { restoreBlockText } from '../../shared/copy/goals.ts'
 import { generatedSummary, stalePreviewMessage } from '../../shared/copy/revision.ts'
 import { mondayOf } from '../../shared/dates.ts'
 import { trimQuality } from '../../shared/engine/adapt.ts'
@@ -18,6 +19,7 @@ import {
   generateHash,
   StaleGenerate,
 } from './planEngine.ts'
+import { restoreBlock } from './planSwitch.ts'
 import { headRevisionOf } from './replan.ts'
 
 /**
@@ -67,7 +69,7 @@ export async function previewGeneratedPlan(
     where: { userId, status: 'active' },
     orderBy: { createdAt: 'desc' },
     include: {
-      goal: { select: { name: true } },
+      goal: { select: { name: true, status: true, targetDate: true } },
       weeks: true,
       sessions: {
         select: {
@@ -93,6 +95,8 @@ export async function previewGeneratedPlan(
   // `POST /generate` records reason `generate` for any goal (only Make active writes `goal-switch`),
   // so the preview shows the summary the revision will carry.
   const monday = mondayOf(today)
+  // Whether the plan this archives could be restored, by the rule the restore itself applies.
+  const block = active === null ? null : restoreBlock(active, active.goal, today)
   return {
     goalId: goal.id,
     goalName: goal.name,
@@ -107,6 +111,8 @@ export async function previewGeneratedPlan(
             goalName: active.goal.name,
             sameGoal: active.goalId === goal.id,
             weeks: active.weeks.length,
+            restorable: block === null,
+            restoreReason: block === null ? null : restoreBlockText(block),
             runsLinked: active.sessions.filter((s) => s.activityId !== null).length,
             editedWeeks: active.weeks.filter(
               (w) =>

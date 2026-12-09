@@ -75,7 +75,7 @@ describe('the health notice on the Plan page', () => {
     expect(screen.getByText(/not medical advice/)).toBeVisible()
     expect(screen.getByText(/PAR-Q\+ Collaboration/)).toBeVisible()
     expect(screen.queryByText(/01-11-2024/)).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Generate plan' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Preview' })).not.toBeInTheDocument()
 
     const link = screen.getByRole('link', { name: 'Open the official PAR-Q+ page' })
     expect(link).toHaveAttribute('href', PARQ_PLUS_URL)
@@ -108,7 +108,7 @@ describe('the health notice on the Plan page', () => {
     expect(confirm).toBeEnabled()
     await user.click(confirm)
 
-    expect(await screen.findByRole('button', { name: 'Generate plan' })).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Preview' })).toBeVisible()
     expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/plan-notice')?.body).toEqual({
       version: PLAN_NOTICE_VERSION,
       ageConfirmed: true,
@@ -137,7 +137,7 @@ describe('the health notice on the Plan page', () => {
 
     expect(await screen.findByText(/younger than 18/)).toBeVisible()
     expect(screen.queryByRole('button', { name: 'I have read this' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Generate plan' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Preview' })).not.toBeInTheDocument()
     expectCleanCopy(document.body)
   })
 
@@ -146,7 +146,8 @@ describe('the health notice on the Plan page', () => {
     let notice: PlanNoticeView = { ...unconfirmed, required: false }
     mockApi(
       planRoutes(() => notice, {
-        'POST /api/plan/generate': () => {
+        // the server's gate answers the preview, which is where a first plan is asked for
+        'POST /api/plan/generate/preview': () => {
           notice = unconfirmed
           return {
             status: 409,
@@ -163,7 +164,7 @@ describe('the health notice on the Plan page', () => {
     )
     renderWithProviders(<PlanPage />)
 
-    await user.click(await screen.findByRole('button', { name: 'Generate plan' }))
+    await user.click(await screen.findByRole('button', { name: 'Preview' }))
     expect(await screen.findByRole('heading', { name: 'Before your first plan' })).toBeVisible()
   })
 })

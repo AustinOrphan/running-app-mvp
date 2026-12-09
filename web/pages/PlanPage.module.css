@@ -19,6 +19,30 @@
   line-height: var(--lh-sm);
 }
 
+/* The preview step of the new-plan form: a heading that takes focus, then the buttons. */
+.stepHeading {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-lg);
+  line-height: var(--lh-lg);
+  font-weight: 500;
+}
+
+.stepHeading:focus {
+  outline: none;
+}
+
+.stepHeading:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
 .explain {
   margin: 0 0 var(--space-4);
   max-width: var(--prose-max);

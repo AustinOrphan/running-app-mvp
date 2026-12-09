@@ -130,6 +130,22 @@ describe('POST /api/plan/generate/preview', () => {
     expect(preview.replaces).toMatchObject({ planId, sameGoal: true, editedWeeks: 1 })
   })
 
+  test('says whether the replaced plan could be brought back, by the rule of the restore', async () => {
+    const { user, goal, planId } = await seedPlan('generate-preview-restorable@example.com')
+    const other = await seedGoal(user.id, TEN_K_M, 'Test 10 km')
+    const open = (await previewGenerate(user, other.id)).body as GeneratePreview
+    expect(open.replaces).toMatchObject({ planId, restorable: true, restoreReason: null })
+
+    // a plan whose goal is finished or dropped cannot be restored; the preview says so
+    await ctx.prisma.goal.update({ where: { id: goal.id }, data: { status: 'dropped' } })
+    const closed = (await previewGenerate(user, other.id)).body as GeneratePreview
+    expect(closed.replaces).toMatchObject({
+      planId,
+      restorable: false,
+      restoreReason: 'The goal is finished or dropped, so its plan cannot be restored.',
+    })
+  })
+
   test('counts an overridden current week as an edited week', async () => {
     const { user, goal } = await seedPlan('generate-preview-current@example.com')
     const week = (await readPlan(user)).weeks.find((w) => w.weekStart === thisMonday)!

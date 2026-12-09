@@ -78,7 +78,7 @@ export async function activateGoal(
 }
 
 /** Why an archived plan cannot come back, or null when it can. */
-function restoreBlock(
+export function restoreBlock(
   plan: { generatorVersion: number },
   goal: { status: string; targetDate: string },
   today: string,

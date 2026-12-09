@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, type RenderResult } from '@testing-library/react'
+import { render, screen, type RenderResult } from '@testing-library/react'
+import type { UserEvent } from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { expect, vi } from 'vitest'
 import { lintText } from '../../shared/copy/lint.ts'
 import type { ActivityListItem, ActivityListPage } from '../../shared/types.ts'
 import { keys } from '../../web/api/client.ts'
+import { makeGeneratePreview } from './plan-fixtures.ts'
 
 export interface MockRequest {
   body: unknown
@@ -49,12 +51,26 @@ const defaultRoutes: MockRoutes = {
     required: false,
     age: 'ok',
   }),
+  // The new-plan form previews before it generates: a first plan of two weeks unless a test plans another.
+  'POST /api/plan/generate/preview': () => makeGeneratePreview(),
   // The Trends page's long-run hours panel (DR1) has no rows unless a test plans them.
   'GET /api/trends/durability': () => ({
     asOf: '2026-03-18',
     runs: [],
     leftOut: [],
   }),
+}
+
+/**
+ * Fills in the new-plan form's two steps: "Preview", then "Generate plan" on the preview that
+ * comes back. `scope` is the dialog the form is in, the page when it is not in one.
+ */
+export async function previewAndGenerate(
+  user: UserEvent,
+  scope: Pick<typeof screen, 'findByRole'> = screen,
+): Promise<void> {
+  await user.click(await scope.findByRole('button', { name: 'Preview' }))
+  await user.click(await scope.findByRole('button', { name: 'Generate plan' }))
 }
 
 /**

@@ -33,15 +33,16 @@ test('a runner under 18 by the profile gets no plan; an account with a plan conf
   await page.goto('/plan')
   await expect(page.getByText(/younger than 18/).first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'I have read this' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Generate plan' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Preview' })).toHaveCount(0)
 
   // An adult birth year needs no age statement.
   await api.put('/profile', { birthYear: year - 35 })
   await page.goto('/plan')
   await expect(page.getByRole('checkbox', { name: 'I am 18 or older' })).toHaveCount(0)
   await page.getByRole('button', { name: 'I have read this' }).click()
+  await page.getByRole('button', { name: 'Preview' }).click()
   await page.getByRole('button', { name: 'Generate plan' }).click()
-  await expect(toast(page, 'Plan generated')).toBeVisible()
+  await expect(toast(page, 'New plan built')).toBeVisible()
 
   // An account from before the notice: it has a plan and no confirmation, and is not blocked. The
   // Profile shows the notice once.

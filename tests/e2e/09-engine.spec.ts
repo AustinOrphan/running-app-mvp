@@ -66,8 +66,9 @@ test('profile, goal, plan, today, a rated run, its assessment, a review and what
 
   // Generate the plan from the Plan page.
   await page.goto('/plan')
+  await page.getByRole('button', { name: 'Preview' }).click()
   await page.getByRole('button', { name: 'Generate plan' }).click()
-  await expect(toast(page, 'Plan generated')).toBeVisible()
+  await expect(toast(page, 'New plan built')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Feasibility' })).toBeVisible()
 
   // Today's session: whichever run is planned for today.

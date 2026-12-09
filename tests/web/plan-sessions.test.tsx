@@ -22,6 +22,7 @@ import {
   explainOf,
   expectCleanCopy,
   mockApi,
+  previewAndGenerate,
   renderWithProviders,
   type MockRoutes,
 } from './helpers.tsx'
@@ -1132,7 +1133,7 @@ describe('Plan page, the load setting in effect', () => {
       'aria-checked',
       'true',
     )
-    await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
+    await previewAndGenerate(user, within(dialog))
     await waitFor(() => {
       expect(calls.some((c) => c.method === 'POST' && c.url === '/api/plan/generate')).toBe(true)
     })
@@ -1160,7 +1161,7 @@ describe('Plan page, the load setting in effect', () => {
         'aria-checked',
         'false',
       )
-      await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
+      await previewAndGenerate(user, within(dialog))
       await waitFor(() => {
         expect(calls.some((c) => c.method === 'POST' && c.url === '/api/plan/generate')).toBe(true)
       })
@@ -1183,7 +1184,7 @@ describe('Plan page, the load setting in effect', () => {
       'aria-checked',
       'true',
     )
-    await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
+    await previewAndGenerate(user, within(dialog))
     await waitFor(() => {
       expect(calls.some((c) => c.method === 'POST' && c.url === '/api/plan/generate')).toBe(true)
     })
@@ -1209,7 +1210,7 @@ describe('Plan page, the load setting in effect', () => {
         'aria-checked',
         'true',
       )
-      await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
+      await previewAndGenerate(user, within(dialog))
       await waitFor(() => {
         expect(calls.some((c) => c.method === 'POST' && c.url === '/api/plan/generate')).toBe(true)
       })
@@ -2092,7 +2093,7 @@ describe('Plan page, the plan shape', () => {
       const { user, calls, dialog } = await openRegenerate(makeV2Plan({ method: method() }))
       expect(within(dialog).getByRole('radio', { name: "The plan's own shape" })).toBeChecked()
       expect(within(dialog).queryByText(HELD_LINE)).not.toBeInTheDocument()
-      await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
+      await previewAndGenerate(user, within(dialog))
       await waitFor(() => {
         expect(generated(calls)).toHaveLength(1)
       })
@@ -2107,7 +2108,7 @@ describe('Plan page, the plan shape', () => {
       )
       expect(within(dialog).getByRole('radio', { name: 'A longer base' })).toBeChecked()
       expect(within(dialog).queryByText(HELD_LINE)).not.toBeInTheDocument()
-      await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
+      await previewAndGenerate(user, within(dialog))
       await waitFor(() => {
         expect(generated(calls)).toHaveLength(1)
       })
@@ -2127,7 +2128,7 @@ describe('Plan page, the plan shape', () => {
         `${HELD_LINE} A choice, not a better plan (grade D).`,
       )
       expectCleanCopy(dialog)
-      await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
+      await previewAndGenerate(user, within(dialog))
       await waitFor(() => {
         expect(generated(calls)).toHaveLength(1)
       })
@@ -2187,7 +2188,7 @@ describe('Plan page, the plan shape', () => {
       expect(within(dialog).getByRole('radio', { name: 'Three run days a week' })).toBeDisabled()
       expect(within(dialog).getByRole('radio', { name: "The plan's own shape" })).toBeChecked()
       expect(within(dialog).getByText('Not for a marathon or longer')).toBeInTheDocument()
-      await user.click(within(dialog).getByRole('button', { name: 'Generate plan' }))
+      await previewAndGenerate(user, within(dialog))
       await waitFor(() => {
         expect(generated(calls)).toHaveLength(1)
       })

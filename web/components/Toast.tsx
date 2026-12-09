@@ -8,11 +8,17 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { useInRouterContext, useLocation } from 'react-router-dom'
 import { Button } from './Button.tsx'
 import styles from './Toast.module.css'
 
 export interface ToastOptions {
   action?: { label: string; onClick(): void }
+  /**
+   * Stays until it is dismissed (a Dismiss button, reachable by keyboard) or the runner goes to
+   * another page, instead of going after a few seconds. For an Undo that a timer would race.
+   */
+  sticky?: boolean
 }
 
 export interface ToastApi {
@@ -23,6 +29,7 @@ interface ToastItem {
   id: number
   message: string
   action?: ToastOptions['action']
+  sticky: boolean
 }
 
 const TOAST_MS = 4000
@@ -36,7 +43,19 @@ export function useToast(): ToastApi {
   return useContext(ToastContext)
 }
 
-/** Hosts the live region; toasts last 4 s. Errors belong in the form, not here. */
+/** Drops the sticky toasts when the path changes: they belong to the page that raised them. */
+function DropStickyOnNavigation({ drop }: { drop: () => void }) {
+  const { pathname } = useLocation()
+  const last = useRef(pathname)
+  useEffect(() => {
+    if (last.current === pathname) return
+    last.current = pathname
+    drop()
+  }, [pathname, drop])
+  return null
+}
+
+/** Hosts the live region; toasts last 4 s unless sticky. Errors belong in the form, not here. */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const nextId = useRef(1)
@@ -53,7 +72,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     (message: string, opts?: ToastOptions) => {
       const id = nextId.current
       nextId.current += 1
-      setToasts((current) => [...current, { id, message, action: opts?.action }])
+      const sticky = opts?.sticky === true
+      setToasts((current) => [...current, { id, message, action: opts?.action, sticky }])
+      if (sticky) return
       timers.current.set(
         id,
         setTimeout(() => {
@@ -64,6 +85,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [dismiss],
   )
 
+  /** A sticky toast belongs to the page it was raised on. */
+  const dropSticky = useCallback(() => {
+    setToasts((current) =>
+      current.some((t) => t.sticky) ? current.filter((t) => !t.sticky) : current,
+    )
+  }, [])
+
   useEffect(() => {
     const pending = timers.current
     return () => {
@@ -73,10 +101,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const api = useMemo<ToastApi>(() => ({ show }), [show])
+  const inRouter = useInRouterContext()
 
   return (
     <ToastContext.Provider value={api}>
       {children}
+      {inRouter ? <DropStickyOnNavigation drop={dropSticky} /> : null}
       <div role="status" className={styles.region}>
         {toasts.map((toast) => (
           <div key={toast.id} className={styles.toast}>
@@ -90,6 +120,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 }}
               >
                 {toast.action.label}
+              </Button>
+            ) : null}
+            {toast.sticky ? (
+              <Button
+                variant="quiet"
+                onClick={() => {
+                  dismiss(toast.id)
+                }}
+              >
+                Dismiss
               </Button>
             ) : null}
           </div>
