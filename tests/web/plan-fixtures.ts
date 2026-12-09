@@ -14,6 +14,8 @@ import type {
   PlanWeekView,
   PlanWithSessions,
   PlanWithWeeks,
+  RebuildFacts,
+  RebuildWeekFigures,
   UserSettings,
   Weekday,
 } from '../../shared/types.ts'
@@ -347,4 +349,59 @@ export function makePreview(over: Partial<PlanPreview> = {}): PlanPreview {
     today: '2027-01-13',
     ...over,
   }
+}
+
+/** The figures of one week in a rebuild preview, a loading week of 4.5 hours by default. */
+export function makeRebuildFigures(over: Partial<RebuildWeekFigures> = {}): RebuildWeekFigures {
+  return {
+    phase: 'build',
+    isRecovery: false,
+    targetRunMin: 270,
+    longRunMin: 90,
+    runDays: 4,
+    qualitySessions: 1,
+    strengthSessions: 2,
+    strengthBlock: true,
+    ...over,
+  }
+}
+
+/**
+ * What `POST /api/plan/preview` answers for `{ type: 'rebuild' }`: one week that turns into a
+ * recovery week and a strength count that drops, three weeks left as they are, and nothing from new
+ * runs. `rebuild` overrides the facts.
+ */
+export function makeRebuildPreview(
+  over: Partial<PlanPreview> = {},
+  rebuild: Partial<RebuildFacts> = {},
+): PlanPreview {
+  return makePreview({
+    action: { type: 'rebuild', settings: { strengthSessions: 1 } },
+    diff: makeDiff(
+      [],
+      [makeWeekLine({ weekStart: '2027-01-18', runMinBefore: 300, runMinAfter: 210 })],
+    ),
+    summary: 'Strength sessions set to 1 a week from today. 1 change across 1 week.',
+    rebuild: {
+      changed: ['strengthSessions'],
+      noop: false,
+      weeks: [
+        {
+          weekStart: '2027-01-18',
+          before: makeRebuildFigures({ targetRunMin: 300, longRunMin: 100 }),
+          after: makeRebuildFigures({
+            targetRunMin: 210,
+            longRunMin: 70,
+            isRecovery: true,
+            strengthSessions: 1,
+          }),
+        },
+      ],
+      unchangedWeeks: 3,
+      releasedTargets: [],
+      fromData: { sessions: 0, weeks: 0 },
+      ...rebuild,
+    },
+    ...over,
+  })
 }

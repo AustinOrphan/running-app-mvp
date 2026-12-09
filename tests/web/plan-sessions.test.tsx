@@ -100,6 +100,17 @@ function renderPlan() {
   )
 }
 
+/**
+ * Opens the form that builds a new plan from the Rebuild from today sheet, the one way to start a
+ * plan over for the goal the plan already follows, and returns the form's dialog.
+ */
+async function openNewPlanForm(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: 'Rebuild from today' }))
+  const rebuild = await screen.findByRole('dialog', { name: 'Rebuild from today' })
+  await user.click(within(rebuild).getByRole('button', { name: 'Start a new plan' }))
+  return screen.findByRole('dialog', { name: 'Start a new plan' })
+}
+
 describe('Plan page, version-2 plans', () => {
   test('shows feasibility with its notes, warnings, and the plan checks', async () => {
     mockApi(routes(makeV2Plan()))
@@ -774,7 +785,7 @@ describe('Plan page, rest windows', () => {
       within(panel)
         .getAllByRole('button')
         .map((button) => button.textContent),
-    ).toEqual(['Why', 'Change', 'Update plan from latest data', 'Regenerate plan'])
+    ).toEqual(['Why', 'Change', 'Update plan from latest data', 'Rebuild from today'])
     // "Plan settings" scrolls to the panels under the week table and focuses the first heading
     const scrolled = vi.fn()
     Element.prototype.scrollIntoView = scrolled
@@ -1105,7 +1116,7 @@ describe('Plan page, the load setting in effect', () => {
     expect(screen.queryByRole('region', { name: 'Load setting' })).not.toBeInTheDocument()
   })
 
-  test('Regenerate plan starts from the position the plan was set to, even while it is held', async () => {
+  test('the new-plan form starts from the position the plan was set to, even while it is held', async () => {
     const user = userEvent.setup()
     const { calls } = mockApi(
       routes(
@@ -1116,8 +1127,7 @@ describe('Plan page, the load setting in effect', () => {
       ),
     )
     renderPlan()
-    await user.click(await screen.findByRole('button', { name: 'Regenerate plan' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Regenerate plan' })
+    const dialog = await openNewPlanForm(user)
     expect(within(dialog).getByRole('radio', { name: 'Standard' })).toHaveAttribute(
       'aria-checked',
       'true',
@@ -1135,7 +1145,7 @@ describe('Plan page, the load setting in effect', () => {
     ['3:1', 'Every 4th week'],
     ['2:1', 'Every 3rd week'],
   ] as const)(
-    'Regenerate plan starts from the %s cycle the plan holds and sends it again',
+    'the new-plan form starts from the %s cycle the plan holds and sends it again',
     async (stored, name) => {
       const user = userEvent.setup()
       const { calls } = mockApi(
@@ -1144,8 +1154,7 @@ describe('Plan page, the load setting in effect', () => {
         }),
       )
       renderPlan()
-      await user.click(await screen.findByRole('button', { name: 'Regenerate plan' }))
-      const dialog = await screen.findByRole('dialog', { name: 'Regenerate plan' })
+      const dialog = await openNewPlanForm(user)
       expect(within(dialog).getByRole('radio', { name })).toHaveAttribute('aria-checked', 'true')
       expect(within(dialog).getByRole('radio', { name: 'Plan decides' })).toHaveAttribute(
         'aria-checked',
@@ -1161,7 +1170,7 @@ describe('Plan page, the load setting in effect', () => {
     },
   )
 
-  test('Regenerate plan starts on "Plan decides" when the plan holds no cycle, and sends none', async () => {
+  test('the new-plan form starts on "Plan decides" when the plan holds no cycle, and sends none', async () => {
     const user = userEvent.setup()
     const { calls } = mockApi(
       routes(makeV2Plan({ recoveryCycle: null }), {
@@ -1169,8 +1178,7 @@ describe('Plan page, the load setting in effect', () => {
       }),
     )
     renderPlan()
-    await user.click(await screen.findByRole('button', { name: 'Regenerate plan' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Regenerate plan' })
+    const dialog = await openNewPlanForm(user)
     expect(within(dialog).getByRole('radio', { name: 'Plan decides' })).toHaveAttribute(
       'aria-checked',
       'true',
@@ -1186,7 +1194,7 @@ describe('Plan page, the load setting in effect', () => {
   })
 
   test.each([0, 1, 2] as const)(
-    'Regenerate plan starts from the %s strength sessions the plan was generated with',
+    'the new-plan form starts from the %s strength sessions the plan was generated with',
     async (stored) => {
       const user = userEvent.setup()
       const { calls } = mockApi(
@@ -1195,8 +1203,7 @@ describe('Plan page, the load setting in effect', () => {
         }),
       )
       renderPlan()
-      await user.click(await screen.findByRole('button', { name: 'Regenerate plan' }))
-      const dialog = await screen.findByRole('dialog', { name: 'Regenerate plan' })
+      const dialog = await openNewPlanForm(user)
       const group = within(dialog).getByRole('radiogroup', { name: 'Strength sessions a week' })
       expect(within(group).getByRole('radio', { name: String(stored) })).toHaveAttribute(
         'aria-checked',
@@ -1212,22 +1219,20 @@ describe('Plan page, the load setting in effect', () => {
     },
   )
 
-  test('Regenerate plan falls back to 2 strength sessions when the plan holds no choice', async () => {
+  test('the new-plan form falls back to 2 strength sessions when the plan holds no choice', async () => {
     const user = userEvent.setup()
     mockApi(routes(makeV2Plan({ strengthSessions: null })))
     renderPlan()
-    await user.click(await screen.findByRole('button', { name: 'Regenerate plan' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Regenerate plan' })
+    const dialog = await openNewPlanForm(user)
     const group = within(dialog).getByRole('radiogroup', { name: 'Strength sessions a week' })
     expect(within(group).getByRole('radio', { name: '2' })).toHaveAttribute('aria-checked', 'true')
   })
 
-  test('the Regenerate sheet says the plan is kept and links to Goals to bring it back', async () => {
+  test('the new-plan sheet says the plan is kept and links to Goals to bring it back', async () => {
     const user = userEvent.setup()
     mockApi(routes(makeV2Plan()))
     renderPlan()
-    await user.click(await screen.findByRole('button', { name: 'Regenerate plan' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Regenerate plan' })
+    const dialog = await openNewPlanForm(user)
     expect(
       within(dialog).getByText(/This plan is kept, and you can bring it back from/),
     ).toBeInTheDocument()
@@ -1725,7 +1730,7 @@ describe('Plan page, changing the plan shape', () => {
       within(panel)
         .getAllByRole('button')
         .map((button) => button.getAttribute('aria-label') ?? button.textContent),
-    ).toEqual(['Why this shape', TITLE, 'Update plan from latest data', 'Regenerate plan'])
+    ).toEqual(['Why this shape', TITLE, 'Update plan from latest data', 'Rebuild from today'])
     // the visible word is "Change", as on the load setting's panel, and its name says which panel
     const change = within(panel).getByRole('button', { name: TITLE })
     expect(change).toHaveTextContent('Change')
@@ -2042,7 +2047,7 @@ describe('Plan page, changing the plan shape', () => {
   })
 })
 
-// The plan shape [rules P1 to P4]: Regenerate plan starts from the shape the plan was generated with
+// The plan shape [rules P1 to P4]: the new-plan form starts from the shape the plan was generated with
 // and says what the server reports about a hold; the panel shows the shape in effect.
 describe('Plan page, the plan shape', () => {
   const method = (over: Partial<MethodPosition> = {}): MethodPosition => ({
@@ -2068,7 +2073,7 @@ describe('Plan page, the plan shape', () => {
   // the goal of these plans is a half marathon, which every shape is offered for
   const halfGoal = { ...goal, name: 'Spring half', distanceM: 21098 } as Goal
 
-  /** Opens the Regenerate sheet of a plan and returns the sheet and what was posted so far. */
+  /** Opens the new-plan sheet of a plan and returns the sheet and what was posted so far. */
   async function openRegenerate(plan: PlanWithSessions, goals: Goal[] = [halfGoal]) {
     const user = userEvent.setup()
     const { calls } = mockApi(
@@ -2078,12 +2083,11 @@ describe('Plan page, the plan shape', () => {
       }),
     )
     renderPlan()
-    await user.click(await screen.findByRole('button', { name: 'Regenerate plan' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Regenerate plan' })
+    const dialog = await openNewPlanForm(user)
     return { user, calls, dialog }
   }
 
-  describe('on the Regenerate plan form', () => {
+  describe('on the new-plan form', () => {
     test("starts on the plan's own shape for a plan generated without a choice, and sends none", async () => {
       const { user, calls, dialog } = await openRegenerate(makeV2Plan({ method: method() }))
       expect(within(dialog).getByRole('radio', { name: "The plan's own shape" })).toBeChecked()
@@ -2287,7 +2291,7 @@ describe('Plan page, the plan shape', () => {
         'Why this shape',
         'Change plan shape',
         'Update plan from latest data',
-        'Regenerate plan',
+        'Rebuild from today',
       ])
     })
 
@@ -2305,7 +2309,7 @@ describe('Plan page, the plan shape', () => {
       await screen.findByRole('region', { name: 'Feasibility' })
       expect(screen.queryByRole('region', { name: 'Plan shape' })).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Update plan from latest data' })).toBeEnabled()
-      expect(screen.getByRole('button', { name: 'Regenerate plan' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Rebuild from today' })).toBeEnabled()
     })
 
     test.each([

@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 import type { EngineWarning } from '../../../shared/engine/types.ts'
 import type { PlanPreview, Units } from '../../../shared/types.ts'
 import { groupWarnings } from '../engineText.ts'
@@ -18,6 +18,8 @@ export interface PreviewPanelProps {
   warnings?: readonly EngineWarning[]
   /** Said first and announced: the preview was replaced by a newer one. */
   notice?: string | null
+  /** Figures the action adds of its own (a week table), set after the sentences and before the rows. */
+  children?: ReactNode
 }
 
 /**
@@ -34,6 +36,7 @@ export function PreviewPanel({
   notes = [],
   warnings = [],
   notice = null,
+  children,
 }: PreviewPanelProps) {
   const headingId = useId()
   const worth = [...notes, ...groupWarnings(warnings, units).map((group) => group.summary)]
@@ -50,6 +53,7 @@ export function PreviewPanel({
           {fact}
         </p>
       ))}
+      {children}
       {preview.blocked ? (
         <div className={styles.blocked}>
           <p className={styles.text}>This cannot be applied right now.</p>
